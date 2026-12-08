@@ -1393,9 +1393,20 @@ export default function activate(orca: OrcaWorkerApi): void {
     return autoAttachInFlight
   }
 
-  async function openPreview(udid?: string, runKey?: string): Promise<{ attached: boolean; previewUrl?: string; message?: string }> {
+  async function openPreview(
+    udid?: string,
+    runKey?: string,
+    focusPanel = true
+  ): Promise<{ attached: boolean; previewUrl?: string; message?: string }> {
     await restoreRunsReady.catch(() => undefined)
     let workspace: WorkspaceInfo | undefined = runKey ? runWorkspaces.get(runKey) : undefined
+    if (!workspace && runKey && lastRemotePreview && keyOf(lastRemotePreview.workspace) === runKey) {
+      workspace = lastRemotePreview.workspace
+    }
+    if (!workspace && runKey) {
+      const currentFocused = await ensureFocused()
+      if (keyOf(currentFocused) === runKey) workspace = currentFocused
+    }
     let key = workspace ? keyOf(workspace) : undefined
     let run = key ? runs.get(key) : undefined
     let config: WorkspaceConfig | undefined = key ? await readConfig(key) : undefined
@@ -1477,12 +1488,12 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     if (workspace.environment) {
-      return openRemotePreview(workspace, dest)
+      return openRemotePreview(workspace, dest, undefined, focusPanel)
     }
     return attachEmulator({
       device: udid ?? dest.udid,
       workspaceId: workspace.id,
-      focus: true
+      focus: focusPanel
     })
   }
 
@@ -1725,7 +1736,52 @@ export default function activate(orca: OrcaWorkerApi): void {
     return res
   })
 
-  orca.panels.handle('preview.open', async (input) => openPreview(input?.udid, input?.key))
+  orca.panels.handle('preview.open', async (input) =>
+    openPreview(input?.udid, input?.key, input?.focusPanel ?? true)
+  )
+  orca.panels.handle('preview.devices', async () => {
+    await restoreRunsReady.catch(() => undefined)
+    const activeState = previewPump.state()
+    let targetWs: WorkspaceInfo | null =
+      activeState.active && lastRemotePreview?.workspace ? lastRemotePreview.workspace : null
+    if (!targetWs) {
+      const currentFocused = await ensureFocused()
+      if (currentFocused.environment || focusedProjects.length > 0) {
+        targetWs = currentFocused
+      } else {
+        for (const [otherKey, otherRun] of runs.entries()) {
+          if (isActive(otherRun.phase) || otherRun.phase === 'running') {
+            const ws = runWorkspaces.get(otherKey)
+            if (ws) {
+              targetWs = ws
+              break
+            }
+          }
+        }
+        if (!targetWs) targetWs = currentFocused
+      }
+    }
+    const { devices, error } = await devicesFor(targetWs)
+    const previewable = devices
+      .filter((d) => supportsEmulatorPreview(d))
+      .sort((a, b) => {
+        const rank = (d: Device) => {
+          if (activeState.udid && d.udid === activeState.udid) return 0
+          if (d.state === 'booted' || d.state === 'connected') return 1
+          return 2
+        }
+        const diff = rank(a) - rank(b)
+        if (diff !== 0) return diff
+        return a.name.localeCompare(b.name)
+      })
+    return toJson({
+      devices: previewable,
+      host: targetWs?.environment?.name ?? 'Local Mac',
+      ...(activeState.udid ? { activeUdid: activeState.udid } : {}),
+      ...(targetWs ? { workspaceKey: keyOf(targetWs) } : {}),
+      ...(error ? { error } : {})
+    })
+  })
   orca.panels.handle('preview.state', () => toJson(previewPump.state()))
   orca.panels.handle('preview.subscribe', async (input, ctx) => {
     const active = Boolean(input?.active)

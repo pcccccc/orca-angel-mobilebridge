@@ -33,7 +33,15 @@ declare module 'orca' {
       output: { sent: boolean; opened?: boolean; mode?: 'chat' | 'launched'; agent?: string; title?: string; message?: string }
     }
     /** Attaches the current (or requested) simulator/emulator/Android device and opens the live preview panel. */
-    'preview.open': { input: { udid?: string; key?: string }; output: { attached: boolean; previewUrl?: string; message?: string } }
+    'preview.open': {
+      input: { udid?: string; key?: string; focusPanel?: boolean }
+      output: { attached: boolean; previewUrl?: string; message?: string }
+    }
+    /** Lists previewable simulators/emulators for the active preview (or focused) host. */
+    'preview.devices': {
+      input: { refresh?: boolean }
+      output: { devices: Device[]; host?: string; activeUdid?: string; workspaceKey?: string; error?: string }
+    }
     /** Current Device Preview panel state (active device, host, mode). */
     'preview.state': { output: PreviewPanelState }
     /** Registers or renews a Device Preview panel's push subscription (heartbeat every ~4.5s). */

@@ -27,6 +27,7 @@ export type PreviewAppearance = 'light' | 'dark'
 
 export type PreviewPanelState = {
   active: boolean
+  udid?: string
   deviceName?: string
   host?: string
   platform?: Platform
@@ -166,6 +167,7 @@ export class PreviewStreamPump {
     const isFoldable = this.target.platform === 'ios' && /\bduo\b|\bfold\b/i.test(this.target.deviceName)
     return {
       active: true,
+      udid: this.target.udid,
       deviceName: this.target.deviceName,
       host: this.target.host,
       platform: this.target.platform,

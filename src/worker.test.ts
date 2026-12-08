@@ -536,6 +536,26 @@ test('remote paired workspace resolves via environment fixture and runs over Bri
     assert.equal(simPreview.attached, true)
     assert.match(simPreview.previewUrl ?? '', /\/preview\/[A-Za-z0-9_-]+$/)
 
+    // preview.devices lists only previewable simulators/emulators and supports switching in-place.
+    const previewList = await worker.request('preview.devices', {})
+    assert.equal(previewList.host, '192.0.2.10')
+    assert.equal(previewList.activeUdid, 'SIM')
+    assert.ok(previewList.workspaceKey)
+    assert.equal(previewList.devices.some((d) => d.udid === 'PHONE'), false)
+    assert.equal(previewList.devices[0]?.udid, 'SIM')
+    assert.ok(previewList.devices.some((d) => d.udid === 'SIM-2'))
+
+    const switched = await worker.request('preview.open', {
+      udid: 'SIM-2',
+      key: previewList.workspaceKey,
+      focusPanel: false
+    })
+    assert.equal(switched.attached, true)
+    const switchedState = await worker.request('preview.state')
+    assert.equal(switchedState.active, true)
+    assert.equal(switchedState.udid, 'SIM-2')
+    assert.equal(switchedState.deviceName, 'iPad Air')
+
     await worker.request('config.update', {
       destination: { platform: 'ios', kind: 'device', udid: 'PHONE', name: 'Test iPhone' }
     })

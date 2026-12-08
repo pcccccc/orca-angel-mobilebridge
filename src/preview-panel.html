@@ -62,7 +62,7 @@
     padding: 12px 16px 6px;
     flex-shrink: 0; z-index: 20; position: relative;
   }
-  .meta-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .meta-wrap { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; position: relative; }
   .dot {
     width: 7px; height: 7px; border-radius: 50%; background: var(--dh-muted);
     flex-shrink: 0; transition: background-color 180ms ease;
@@ -70,14 +70,29 @@
   .dot.live { background: var(--dh-ok); box-shadow: 0 0 7px rgba(48, 209, 88, 0.50); }
   .dot.poll { background: var(--dh-warn); }
   .dot.err { background: var(--dh-err); }
-  .title-col { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .title-col { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; align-items: flex-start; }
+  .device-trigger {
+    max-width: calc(100% + 6px); height: 22px; margin-left: -6px; padding: 0 5px 0 6px;
+    border-radius: 7px; gap: 3px; justify-content: flex-start;
+    color: var(--dh-text);
+  }
+  .device-trigger:hover { background: var(--dh-pill-hover); }
+  .device-trigger.open { background: var(--dh-pill-active-bg); }
+  .device-trigger:active { transform: scale(0.97); }
   .name {
     font-size: 13px; font-weight: 600; letter-spacing: -0.01em; color: var(--dh-text);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
   }
+  .device-chev {
+    width: 12px; height: 12px; color: var(--dh-muted); flex-shrink: 0;
+    transition: transform 160ms ease, color 120ms ease;
+  }
+  .device-trigger:hover .device-chev,
+  .device-trigger.open .device-chev { color: var(--dh-text); }
+  .device-trigger.open .device-chev { transform: rotate(180deg); }
   .sub {
     font-size: 11px; color: var(--dh-muted); font-variant-numeric: tabular-nums;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
   }
 
   .top-pills { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
@@ -153,6 +168,66 @@
   }
   .warn-btn:hover { background: rgba(255, 159, 10, 0.14); }
 
+  /* ── Simulator Switcher Glass Popover (1:1 Device Hub material, concentric 14px - 6px = 8px) ─ */
+  .device-pop {
+    display: none; flex-direction: column; gap: 4px;
+    position: absolute; top: 52px; left: 14px; width: min(272px, calc(100vw - 28px));
+    padding: 6px; border-radius: 14px;
+    background: var(--dh-popover-bg);
+    backdrop-filter: blur(26px) saturate(180%);
+    -webkit-backdrop-filter: blur(26px) saturate(180%);
+    border: 1px solid var(--dh-pill-border);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48), inset 0 0.5px 0 var(--dh-pill-rim);
+    z-index: 42;
+  }
+  .device-pop.show { display: flex; }
+  .dev-pop-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 2px 4px 3px 8px;
+  }
+  .dev-pop-title {
+    font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--dh-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .dev-pop-refresh {
+    width: 24px; height: 24px; border-radius: 999px; color: var(--dh-muted); flex-shrink: 0;
+  }
+  .dev-pop-refresh:hover { background: var(--dh-pill-hover); color: var(--dh-text); }
+  .dev-pop-refresh svg { width: 13px; height: 13px; }
+  .dev-pop-refresh.spinning svg { animation: dh-spin 700ms linear infinite; }
+  .dev-pop-list {
+    display: flex; flex-direction: column; gap: 2px;
+    max-height: 296px; overflow-y: auto; scrollbar-width: thin;
+  }
+  .dev-item {
+    width: 100%; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 6px 8px; border-radius: 8px; text-align: left;
+  }
+  .dev-item:hover:not(:disabled) { background: var(--dh-pill-hover); }
+  .dev-item.selected { background: var(--dh-pill-active-bg); }
+  .dev-item-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+  .dev-item-ico {
+    width: 24px; height: 24px; border-radius: 6px; flex-shrink: 0;
+    background: rgba(255, 255, 255, 0.05); border: 0.5px solid var(--dh-pill-border);
+    display: flex; align-items: center; justify-content: center; color: var(--dh-text); opacity: 0.85;
+  }
+  html.light .dev-item-ico { background: rgba(0, 0, 0, 0.04); }
+  .dev-item-ico svg { width: 14px; height: 14px; }
+  .dev-item-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .dev-item-name {
+    font-size: 12px; font-weight: 500; line-height: 1.25; color: var(--dh-text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .dev-item-meta {
+    font-size: 10.5px; line-height: 1.25; color: var(--dh-muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .dev-item-right { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .dev-item-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dh-ok); box-shadow: 0 0 6px rgba(48, 209, 88, 0.45); }
+  .dev-item-check { width: 14px; height: 14px; color: var(--dh-accent); display: inline-flex; align-items: center; justify-content: center; }
+  .dev-item-check svg { width: 14px; height: 14px; }
+  .dev-pop-empty { padding: 12px 10px; font-size: 11.5px; color: var(--dh-muted); text-align: center; line-height: 1.45; }
+
   /* ── More Actions Popover (••• — Lock, Siri, Duo Hinge Angle) ────────────────────────────── */
   .more-pop {
     display: none; flex-direction: column; gap: 4px;
@@ -226,16 +301,29 @@
   .empty h3 { margin: 0; color: var(--dh-text); font-size: 13.5px; font-weight: 600; letter-spacing: -0.01em; }
   .empty p { margin: 0; font-size: 11.5px; line-height: 1.45; }
 
-  /* Centered device bezel + bottom floating Device Hub pills */
+  .empty-actions { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+
+  /* Centered device bezel + scrollable zoom stage (margin:auto prevents top/left flexbox overflow clipping!) */
   .bezel-wrap {
     flex: 1; min-height: 0; width: 100%;
-    display: none; align-items: center; justify-content: center; position: relative;
+    display: none; overflow: auto; padding: 8px; position: relative;
+    scrollbar-width: thin;
   }
+  .bezel-wrap::-webkit-scrollbar { width: 6px; height: 6px; }
+  .bezel-wrap::-webkit-scrollbar-track { background: transparent; }
+  .bezel-wrap::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-radius: 99px; }
+  .bezel-wrap::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.28); }
+  html.light .bezel-wrap::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, 0.16); }
+  .bezel-wrap::-webkit-scrollbar-corner { background: transparent; }
   .bezel-wrap.visible { display: flex; }
+  .bezel-wrap.pan-ready { cursor: grab; }
+  .bezel-wrap.panning { cursor: grabbing; }
+  .bezel-wrap.pan-ready #screen,
+  .bezel-wrap.panning #screen { cursor: inherit; }
 
   /* Concentric titanium bezel: outer 34px = inner 27px + padding 7px */
   .frame {
-    position: relative;
+    position: relative; margin: auto;
     display: flex; align-items: center; justify-content: center;
     padding: 7px;
     border-radius: 34px;
@@ -248,6 +336,7 @@
   }
   .frame.awaiting { display: none; }
   .connecting {
+    margin: auto;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 10px; color: var(--dh-muted); font-size: 12px; letter-spacing: -0.005em;
   }
@@ -319,7 +408,7 @@
   /* ── 1:1 Xcode 27.2 Device Hub Bottom Floating Pills ─────────────────────────────────────── */
   .hub-bar {
     display: none; align-items: center; justify-content: center; flex-wrap: wrap;
-    gap: 10px; padding-top: 12px; flex-shrink: 0; position: relative; z-index: 15;
+    gap: 8px 10px; padding-top: 12px; flex-shrink: 0; position: relative; z-index: 15;
   }
   .hub-bar.visible { display: flex; }
 
@@ -345,10 +434,35 @@
   }
   .hub-pill.solo .hub-btn { width: 34px; height: 34px; }
   .hub-btn svg { width: 19px; height: 19px; }
-  .hub-btn:hover { background: var(--dh-pill-hover); opacity: 1; }
+  .hub-btn:hover:not(:disabled) { background: var(--dh-pill-hover); opacity: 1; }
+  .hub-btn:disabled { opacity: 0.34; cursor: default; transform: none; }
   /* Exact Device Hub active posture tint: pure Apple System Blue on the icon itself */
   .hub-btn.pose-active { color: var(--dh-accent); opacity: 1; }
   .hub-btn.active { color: var(--dh-accent); opacity: 1; }
+
+  /* Zoom controls inside Device Hub glass pill: [ − | Fit / % | + | 1:1 ] */
+  .zoom-step { width: 30px; height: 32px; }
+  .zoom-step svg { width: 16px; height: 16px; }
+  .zoom-readout {
+    min-width: 44px; height: 32px; padding: 0 7px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em; color: var(--dh-text); opacity: 0.9;
+  }
+  .zoom-readout:hover { background: var(--dh-pill-hover); opacity: 1; }
+  .zoom-readout.active { color: var(--dh-accent); opacity: 1; }
+  .zoom-actual {
+    height: 32px; padding: 0 9px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em; color: var(--dh-text); opacity: 0.88;
+  }
+  .zoom-actual:hover { background: var(--dh-pill-hover); opacity: 1; }
+  .zoom-actual.active {
+    background: var(--dh-pill-active-bg); color: var(--dh-accent); opacity: 1;
+  }
+  #btn-zoom-actual[data-tip]::after {
+    left: auto; right: 0; transform: translateY(3px);
+  }
+  #btn-zoom-actual[data-tip]:hover::after { transform: translateY(0); }
 
   .deck-group { display: none; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
   .deck-group.visible { display: flex; }
@@ -397,8 +511,8 @@
     button:active { transform: none !important; }
   }
   @media (prefers-reduced-transparency: reduce) {
-    .top-pill, .hub-pill, .more-pop, .kbd-pop, .toast { backdrop-filter: none; -webkit-backdrop-filter: none; }
-    .top-pill, .hub-pill, .more-pop, .kbd-pop { background: var(--dh-stage); }
+    .top-pill, .hub-pill, .more-pop, .device-pop, .kbd-pop, .toast { backdrop-filter: none; -webkit-backdrop-filter: none; }
+    .top-pill, .hub-pill, .more-pop, .device-pop, .kbd-pop { background: var(--dh-stage); }
   }
 </style>
 </head>
@@ -407,9 +521,28 @@
     <div class="meta-wrap">
       <span id="dot" class="dot"></span>
       <div class="title-col">
-        <span id="title" class="name">Device Preview</span>
+        <button id="btn-device" type="button" class="device-trigger" aria-haspopup="listbox" aria-expanded="false" title="Switch Simulator">
+          <span id="title" class="name">Device Preview</span>
+          <svg class="device-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m4.5 6.25 3.5 3.5 3.5-3.5"/>
+          </svg>
+        </button>
         <span id="sub" class="sub">Idle</span>
       </div>
+    </div>
+
+    <!-- Simulator Switcher Popover -->
+    <div id="device-pop" class="device-pop" role="listbox" aria-label="Switch Simulator">
+      <div class="dev-pop-head">
+        <span id="dev-pop-title" class="dev-pop-title">Simulators</span>
+        <button id="btn-dev-refresh" type="button" class="dev-pop-refresh" title="Refresh simulators" aria-label="Refresh simulators">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13.25 8a5.25 5.25 0 1 1-1.38-3.55"/>
+            <path d="M13.25 2.75v2.5h-2.5"/>
+          </svg>
+        </button>
+      </div>
+      <div id="dev-pop-list" class="dev-pop-list"></div>
     </div>
 
     <div class="top-pills">
@@ -499,8 +632,11 @@
         </svg>
       </div>
       <h3 id="empty-title">No active preview</h3>
-      <p id="empty-desc">Select a simulator or Android device in Angel MobileBridge, or click Connect below.</p>
-      <button id="btn-connect" class="primary-btn">Connect Preview</button>
+      <p id="empty-desc">Select a simulator or Android device from the switcher above, or click Connect below.</p>
+      <div class="empty-actions">
+        <button id="btn-connect" class="primary-btn">Connect Preview</button>
+        <button id="btn-choose-sim" class="primary-btn">Choose Simulator</button>
+      </div>
     </div>
 
     <div id="bezel-wrap" class="bezel-wrap">
@@ -718,6 +854,22 @@
           </button>
         </div>
       </div>
+      <!-- Shared Zoom Pill: [ − | Fit / % | + | 1:1 ] — 1:1 Xcode Device Hub floating glass pill -->
+      <div id="zoom-pill" class="hub-pill" role="toolbar" aria-label="Zoom Controls">
+        <button type="button" id="btn-zoom-out" class="hub-btn zoom-step" data-tip="Zoom Out (⌘-)" aria-label="Zoom Out">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+            <path d="M5.5 10h9"/>
+          </svg>
+        </button>
+        <button type="button" id="btn-zoom-fit" class="zoom-readout" data-tip="Fit to Window (⌘0)" aria-label="Fit to Window">Fit</button>
+        <button type="button" id="btn-zoom-in" class="hub-btn zoom-step" data-tip="Zoom In (⌘+)" aria-label="Zoom In">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+            <path d="M5.5 10h9M10 5.5v9"/>
+          </svg>
+        </button>
+        <span class="sep"></span>
+        <button type="button" id="btn-zoom-actual" class="zoom-actual" data-tip="Actual Size 1:1 (⌘1)" aria-label="Actual Size 1:1">1:1</button>
+      </div>
     </div>
   </main>
 
@@ -757,7 +909,28 @@ const btnQuality = document.getElementById('btn-quality');
 const hdrSep = document.getElementById('hdr-sep');
 const btnAppearance = document.getElementById('btn-appearance');
 const btnPop = document.getElementById('btn-pop');
+const btnDevice = document.getElementById('btn-device');
+const devicePopEl = document.getElementById('device-pop');
+const devPopTitleEl = document.getElementById('dev-pop-title');
+const devPopListEl = document.getElementById('dev-pop-list');
+const btnDevRefresh = document.getElementById('btn-dev-refresh');
+const btnChooseSim = document.getElementById('btn-choose-sim');
+const btnZoomOut = document.getElementById('btn-zoom-out');
+const btnZoomFit = document.getElementById('btn-zoom-fit');
+const btnZoomIn = document.getElementById('btn-zoom-in');
+const btnZoomActual = document.getElementById('btn-zoom-actual');
 const toastEl = document.getElementById('toast');
+
+const ZOOM_STOPS = [0.33, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
+let zoomMode = 'fit';
+let zoomScale = 1;
+let spacePanKey = false;
+let previewDevices = [];
+let previewDevicesHost = '';
+let previewWorkspaceKey = '';
+let devicesLoading = false;
+let devicesError = '';
+let switchingDevice = false;
 
 let current = null;
 let heartbeatTimer = null;
@@ -943,12 +1116,14 @@ function applyState(s) {
     kbdPopEl.classList.remove('show');
     return;
   }
-  const nextDeviceKey = (s.deviceName || '') + '|' + (s.platform || '') + '|' + (s.osFamily || '');
+  const nextDeviceKey = (s.udid || '') + '|' + (s.deviceName || '') + '|' + (s.platform || '') + '|' + (s.osFamily || '');
   const nextStreamKey = nextDeviceKey + '|' + (s.previewUrl || '');
   if (deviceKey && nextDeviceKey !== deviceKey) {
     hasFrame = false;
     lastFrameData = null;
     watchdogStep = 0;
+    zoomMode = 'fit';
+    zoomScale = 1;
   }
   if (streamKey && nextStreamKey !== streamKey) {
     chunkBuffer = null;
@@ -1001,7 +1176,8 @@ function applyState(s) {
     void drawBase64Frame(lastFrameData.b64, lastFrameData.mime, lastFrameData.duoInner);
   }
   if (!hasFrame) armFrameWatchdog();
-  requestAnimationFrame(fitCanvas);
+  if (devicePopEl.classList.contains('show')) renderDevicePopover();
+  requestAnimationFrame(() => fitCanvas(false));
 }
 
 function base64ToBlob(b64, mime) {
@@ -1012,21 +1188,117 @@ function base64ToBlob(b64, mime) {
   return new Blob([bytes], { type: mime });
 }
 
-function fitCanvas() {
-  if (!canvasEl.width || !canvasEl.height || !bezelWrapEl.clientWidth || !bezelWrapEl.clientHeight) return;
+function logicalRefSize() {
+  if (!canvasEl.width || !canvasEl.height) return { w: 393, h: 852 };
   const isTv = Boolean(current && current.osFamily === 'tvos');
-  const bezelPadX = isTv ? 16 : 20;
-  const bezelPadY = isTv ? 22 : 20;
+  const isDuoInner = Boolean(current && current.isFoldable && lastDuoInner);
+  const isIpad = !isTv && Boolean(current && (/\bipad\b/i.test(current.deviceName || '') || (current.platform === 'android' && /\btablet\b|\bpad\b/i.test(current.deviceName || ''))));
+  // Anchor 1:1 to stable logical points so Auto Retina 720p <-> Full sharpen never jumps size.
+  const longSide = isTv ? 960 : isDuoInner ? 951 : isIpad ? 1024 : 852;
+  const aspect = canvasEl.width / canvasEl.height;
+  return canvasEl.width >= canvasEl.height
+    ? { w: longSide, h: Math.max(1, Math.round(longSide / aspect)) }
+    : { w: Math.max(1, Math.round(longSide * aspect)), h: longSide };
+}
+
+function computeFitScale() {
+  if (!canvasEl.width || !canvasEl.height || !bezelWrapEl.clientWidth || !bezelWrapEl.clientHeight) return 1;
+  const ref = logicalRefSize();
+  const isTv = Boolean(current && current.osFamily === 'tvos');
+  const bezelPadX = (isTv ? 16 : 18) + 16;
+  const bezelPadY = (isTv ? 22 : 18) + 16;
   const maxW = Math.max(120, bezelWrapEl.clientWidth - bezelPadX);
   const maxH = Math.max(120, bezelWrapEl.clientHeight - bezelPadY);
-  const scale = Math.min(maxW / canvasEl.width, maxH / canvasEl.height);
-  canvasEl.style.width = Math.max(1, Math.floor(canvasEl.width * scale)) + 'px';
-  canvasEl.style.height = Math.max(1, Math.floor(canvasEl.height * scale)) + 'px';
+  return Math.min(maxW / ref.w, maxH / ref.h);
 }
+
+function effectiveZoomScale() {
+  return zoomMode === 'fit' ? computeFitScale() : zoomScale;
+}
+
+function isStageOverflowing() {
+  return bezelWrapEl.scrollWidth > bezelWrapEl.clientWidth + 2 || bezelWrapEl.scrollHeight > bezelWrapEl.clientHeight + 2;
+}
+
+function updateZoomUI() {
+  const eff = effectiveZoomScale();
+  const pct = Math.max(1, Math.round(eff * 100));
+  const isActual = zoomMode === 'manual' && Math.abs(zoomScale - 1) < 0.001;
+  btnZoomFit.textContent = zoomMode === 'fit' ? 'Fit' : pct + '%';
+  btnZoomFit.setAttribute('data-tip', zoomMode === 'fit' ? 'Fit (' + pct + '%) · ⌘0' : 'Fit to Window (⌘0)');
+  btnZoomActual.classList.toggle('active', isActual);
+  btnZoomActual.setAttribute('data-tip', isActual ? 'Actual Size 1:1 (Click for Fit)' : 'Actual Size 1:1 (⌘1)');
+  btnZoomOut.disabled = eff <= ZOOM_STOPS[0] + 0.01;
+  btnZoomIn.disabled = eff >= ZOOM_STOPS[ZOOM_STOPS.length - 1] - 0.01;
+  bezelWrapEl.classList.toggle('pan-ready', spacePanKey && isStageOverflowing());
+}
+
+function fitCanvas(preserveCenter) {
+  if (!canvasEl.width || !canvasEl.height || !bezelWrapEl.clientWidth || !bezelWrapEl.clientHeight) return;
+  const prevSw = bezelWrapEl.scrollWidth;
+  const prevSh = bezelWrapEl.scrollHeight;
+  const cx = preserveCenter && prevSw > bezelWrapEl.clientWidth
+    ? (bezelWrapEl.scrollLeft + bezelWrapEl.clientWidth / 2) / prevSw
+    : 0.5;
+  const cy = preserveCenter && prevSh > bezelWrapEl.clientHeight
+    ? (bezelWrapEl.scrollTop + bezelWrapEl.clientHeight / 2) / prevSh
+    : 0.5;
+  const ref = logicalRefSize();
+  const scale = effectiveZoomScale();
+  canvasEl.style.width = Math.max(1, Math.floor(ref.w * scale)) + 'px';
+  canvasEl.style.height = Math.max(1, Math.floor(ref.h * scale)) + 'px';
+  if (zoomMode === 'fit') {
+    bezelWrapEl.scrollLeft = 0;
+    bezelWrapEl.scrollTop = 0;
+  } else if (preserveCenter) {
+    bezelWrapEl.scrollLeft = Math.max(0, Math.round(bezelWrapEl.scrollWidth * cx - bezelWrapEl.clientWidth / 2));
+    bezelWrapEl.scrollTop = Math.max(0, Math.round(bezelWrapEl.scrollHeight * cy - bezelWrapEl.clientHeight / 2));
+  }
+  updateZoomUI();
+}
+
+function setZoomFit(silent) {
+  zoomMode = 'fit';
+  fitCanvas(false);
+  if (!silent) toast('Fit to Window');
+}
+
+function setZoomScale(next, label) {
+  const clamped = Math.max(ZOOM_STOPS[0], Math.min(ZOOM_STOPS[ZOOM_STOPS.length - 1], next));
+  zoomMode = 'manual';
+  zoomScale = clamped;
+  fitCanvas(true);
+  toast(label || Math.round(clamped * 100) + '%');
+}
+
+function stepZoom(dir) {
+  const eff = effectiveZoomScale();
+  if (dir > 0) {
+    const next = ZOOM_STOPS.find((s) => s > eff + 0.025) ?? ZOOM_STOPS[ZOOM_STOPS.length - 1];
+    if (Math.abs(next - eff) < 0.01 && zoomMode === 'manual') return;
+    setZoomScale(next, Math.abs(next - 1) < 0.001 ? 'Actual Size (1:1)' : Math.round(next * 100) + '%');
+  } else {
+    let prev = ZOOM_STOPS[0];
+    for (let i = ZOOM_STOPS.length - 1; i >= 0; i--) {
+      if (ZOOM_STOPS[i] < eff - 0.025) { prev = ZOOM_STOPS[i]; break; }
+    }
+    if (Math.abs(prev - eff) < 0.01 && zoomMode === 'manual') return;
+    setZoomScale(prev, Math.abs(prev - 1) < 0.001 ? 'Actual Size (1:1)' : Math.round(prev * 100) + '%');
+  }
+}
+
+function toggleZoomActual() {
+  if (zoomMode === 'manual' && Math.abs(zoomScale - 1) < 0.001) {
+    setZoomFit(false);
+  } else {
+    setZoomScale(1, 'Actual Size (1:1)');
+  }
+}
+
 if (typeof ResizeObserver !== 'undefined') {
-  new ResizeObserver(() => fitCanvas()).observe(bezelWrapEl);
+  new ResizeObserver(() => fitCanvas(false)).observe(bezelWrapEl);
 }
-window.addEventListener('resize', fitCanvas);
+window.addEventListener('resize', () => fitCanvas(false));
 
 async function drawBase64Frame(b64, mime, duoInner) {
   const prevDuoInner = lastDuoInner;
@@ -1058,7 +1330,7 @@ async function drawBase64Frame(b64, mime, duoInner) {
     if (canvasEl.width !== targetW || canvasEl.height !== targetH) {
       canvasEl.width = targetW;
       canvasEl.height = targetH;
-      fitCanvas();
+      fitCanvas(false);
     }
     ctx.save();
     if (totalDeg === 90) {
@@ -1079,7 +1351,7 @@ async function drawBase64Frame(b64, mime, duoInner) {
       watchdogStep = 0;
       clearFrameWatchdog();
       syncFrameVisibility();
-      requestAnimationFrame(fitCanvas);
+      requestAnimationFrame(() => fitCanvas(false));
     }
   } finally {
     bitmap.close();
@@ -1315,8 +1587,41 @@ function interpolateSwipe(p1, p2, steps) {
 }
 
 let drag = null;
+let panDrag = null;
+bezelWrapEl.addEventListener('pointerdown', (ev) => {
+  if (ev.button !== 0) return;
+  const shouldPan = (spacePanKey || ev.target !== canvasEl) && isStageOverflowing();
+  if (!shouldPan) return;
+  ev.preventDefault();
+  morePopEl.classList.remove('show');
+  closeDevicePopover();
+  bezelWrapEl.setPointerCapture(ev.pointerId);
+  bezelWrapEl.classList.add('panning');
+  panDrag = {
+    pointerId: ev.pointerId,
+    startX: ev.clientX,
+    startY: ev.clientY,
+    startLeft: bezelWrapEl.scrollLeft,
+    startTop: bezelWrapEl.scrollTop
+  };
+});
+bezelWrapEl.addEventListener('pointermove', (ev) => {
+  if (!panDrag) return;
+  bezelWrapEl.scrollLeft = panDrag.startLeft - (ev.clientX - panDrag.startX);
+  bezelWrapEl.scrollTop = panDrag.startTop - (ev.clientY - panDrag.startY);
+});
+function endPanDrag() {
+  if (!panDrag) return;
+  panDrag = null;
+  bezelWrapEl.classList.remove('panning');
+}
+bezelWrapEl.addEventListener('pointerup', endPanDrag);
+bezelWrapEl.addEventListener('pointercancel', endPanDrag);
+
 canvasEl.addEventListener('pointerdown', (ev) => {
   morePopEl.classList.remove('show');
+  closeDevicePopover();
+  if (spacePanKey && isStageOverflowing()) return;
   if (ev.button !== 0 || !current || !current.active || current.osFamily === 'tvos') return;
   const pt = normCoords(ev);
   if (!pt) return;
@@ -1394,7 +1699,17 @@ function flushWheel() {
       if (wheelPendingDy) flushWheel();
     });
 }
+let pinchZoomLock = 0;
 canvasEl.addEventListener('wheel', (ev) => {
+  if (ev.ctrlKey || ev.metaKey) {
+    ev.preventDefault();
+    const now = performance.now();
+    if (now - pinchZoomLock > 110 && Math.abs(ev.deltaY) >= 1) {
+      pinchZoomLock = now;
+      stepZoom(ev.deltaY < 0 ? 1 : -1);
+    }
+    return;
+  }
   ev.preventDefault();
   if (!current || !current.active || current.osFamily === 'tvos') return;
   const pt = normCoords(ev);
@@ -1403,6 +1718,15 @@ canvasEl.addEventListener('wheel', (ev) => {
   wheelAnchor = pt;
   if (!wheelInFlight && !wheelTimer) {
     wheelTimer = setTimeout(flushWheel, 35);
+  }
+}, { passive: false });
+bezelWrapEl.addEventListener('wheel', (ev) => {
+  if (!(ev.ctrlKey || ev.metaKey) || ev.target === canvasEl) return;
+  ev.preventDefault();
+  const now = performance.now();
+  if (now - pinchZoomLock > 110 && Math.abs(ev.deltaY) >= 1) {
+    pinchZoomLock = now;
+    stepZoom(ev.deltaY < 0 ? 1 : -1);
   }
 }, { passive: false });
 
@@ -1547,8 +1871,160 @@ btnAppearance.addEventListener('click', async () => {
   }
 });
 
+// ── Simulator Switcher Popover ────────────────────────────────────────────────────────────────
+function escHtml(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function deviceIconSvg(dev) {
+  if (dev.platform === 'android') {
+    return /\btablet\b|\bpad\b/i.test(dev.name || '')
+      ? '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="2.5" y="2.75" width="11" height="10.5" rx="1.6"/><path d="M6.5 11.25h3"/></svg>'
+      : '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="4.25" y="2" width="7.5" height="12" rx="1.6"/><circle cx="8" cy="11.75" r="0.6" fill="currentColor" stroke="none"/></svg>';
+  }
+  if (dev.deviceType === 'tv' || dev.osFamily === 'tvos' || /apple tv/i.test(dev.name || '')) {
+    return '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="2" y="3" width="12" height="8" rx="1.4"/><path d="M5.5 13h5"/></svg>';
+  }
+  if (/\bduo\b|\bfold\b/i.test(dev.name || '')) {
+    return '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="2" y="3.25" width="12" height="9.5" rx="1.75"/><path d="M8 3.25v9.5" stroke-opacity="0.45"/></svg>';
+  }
+  if (dev.deviceType === 'ipad' || /\bipad\b/i.test(dev.name || '')) {
+    return '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="2.5" y="2.75" width="11" height="10.5" rx="1.6"/><path d="M6.5 11.25h3"/></svg>';
+  }
+  return '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="4.5" y="1.75" width="7" height="12.5" rx="1.6"/><path d="M7 12h2"/></svg>';
+}
+
+function closeDevicePopover() {
+  devicePopEl.classList.remove('show');
+  btnDevice.classList.remove('open');
+  btnDevice.setAttribute('aria-expanded', 'false');
+}
+
+function renderDevicePopover() {
+  const hostLabel = previewDevicesHost || (current && current.host) || '';
+  devPopTitleEl.textContent = hostLabel ? 'Simulators · ' + hostLabel : 'Simulators';
+  btnDevRefresh.classList.toggle('spinning', devicesLoading);
+  if (devicesLoading && !previewDevices.length) {
+    devPopListEl.innerHTML = '<div class="dev-pop-empty">Loading simulators…</div>';
+    return;
+  }
+  if (!previewDevices.length) {
+    devPopListEl.innerHTML = '<div class="dev-pop-empty">' + escHtml(devicesError || 'No simulators or emulators available.') + '</div>';
+    return;
+  }
+  const activeUdid = current && current.active ? current.udid : '';
+  const activeName = current && current.active ? current.deviceName : '';
+  const checkSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-6.5"/></svg>';
+  devPopListEl.innerHTML = previewDevices.map((d, idx) => {
+    const selected = Boolean((activeUdid && d.udid === activeUdid) || (!activeUdid && activeName && d.name === activeName));
+    const live = d.state === 'booted' || d.state === 'connected';
+    const osPrefix = d.platform === 'android' ? 'Android' : d.osFamily === 'tvos' ? 'tvOS' : 'iOS';
+    const meta = [d.os ? osPrefix + ' ' + d.os : osPrefix, live ? (d.state === 'connected' ? 'Connected' : 'Booted') : 'Shutdown'].join(' · ');
+    return `<button type="button" class="dev-item${selected ? ' selected' : ''}" role="option" aria-selected="${selected ? 'true' : 'false'}" data-dev-idx="${idx}" ${switchingDevice ? 'disabled' : ''}>
+      <span class="dev-item-left">
+        <span class="dev-item-ico">${deviceIconSvg(d)}</span>
+        <span class="dev-item-text">
+          <span class="dev-item-name">${escHtml(d.name)}</span>
+          <span class="dev-item-meta">${escHtml(meta)}</span>
+        </span>
+      </span>
+      <span class="dev-item-right">
+        ${live ? '<span class="dev-item-dot" aria-hidden="true"></span>' : ''}
+        ${selected ? '<span class="dev-item-check">' + checkSvg + '</span>' : ''}
+      </span>
+    </button>`;
+  }).join('');
+}
+
+async function loadPreviewDevices(refresh) {
+  if (devicesLoading) return;
+  devicesLoading = true;
+  devicesError = '';
+  renderDevicePopover();
+  try {
+    const res = await window.orca.plugin.request('preview.devices', { refresh: Boolean(refresh) }, { timeoutMs: 25000 });
+    previewDevices = Array.isArray(res && res.devices) ? res.devices : [];
+    previewDevicesHost = (res && res.host) || '';
+    previewWorkspaceKey = (res && res.workspaceKey) || '';
+    devicesError = (res && res.error) || '';
+  } catch (e) {
+    devicesError = (e && e.message) || 'Could not load simulators';
+  } finally {
+    devicesLoading = false;
+    renderDevicePopover();
+  }
+}
+
+async function switchToDevice(dev) {
+  if (!dev || switchingDevice) return;
+  closeDevicePopover();
+  if (current && current.active && current.udid && current.udid === dev.udid) return;
+  switchingDevice = true;
+  const booting = dev.state !== 'booted' && dev.state !== 'connected';
+  toast(booting ? 'Booting ' + dev.name + '…' : 'Switching to ' + dev.name + '…');
+  hasFrame = false;
+  lastFrameData = null;
+  zoomMode = 'fit';
+  zoomScale = 1;
+  syncFrameVisibility();
+  titleEl.textContent = dev.name;
+  subEl.textContent = booting ? 'Booting…' : 'Switching…';
+  emptyEl.style.display = 'none';
+  bezelWrapEl.classList.add('visible');
+  try {
+    const payload = { udid: dev.udid, focusPanel: false };
+    if (previewWorkspaceKey) payload.key = previewWorkspaceKey;
+    const res = await window.orca.plugin.request('preview.open', payload, { timeoutMs: 50000 });
+    if (res && res.attached === false) {
+      toast(res.message || 'Could not switch simulator');
+      await refreshState(false);
+    } else {
+      await refreshState(false);
+      if (res && res.message && !current?.active) toast(res.message);
+    }
+  } catch (e) {
+    toast((e && e.message) || 'Switch failed');
+    await refreshState(false);
+  } finally {
+    switchingDevice = false;
+  }
+}
+
+function toggleDevicePopover(ev) {
+  if (ev) ev.stopPropagation();
+  morePopEl.classList.remove('show');
+  btnMore.classList.remove('active');
+  const show = !devicePopEl.classList.contains('show');
+  devicePopEl.classList.toggle('show', show);
+  btnDevice.classList.toggle('open', show);
+  btnDevice.setAttribute('aria-expanded', show ? 'true' : 'false');
+  if (show) void loadPreviewDevices(false);
+}
+
+btnDevice.addEventListener('click', toggleDevicePopover);
+btnChooseSim.addEventListener('click', toggleDevicePopover);
+btnDevRefresh.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  void loadPreviewDevices(true);
+});
+devPopListEl.addEventListener('click', (ev) => {
+  const btn = ev.target.closest('[data-dev-idx]');
+  if (!btn) return;
+  const idx = Number(btn.getAttribute('data-dev-idx'));
+  const dev = previewDevices[idx];
+  if (dev) void switchToDevice(dev);
+});
+
+btnZoomOut.addEventListener('click', () => stepZoom(-1));
+btnZoomIn.addEventListener('click', () => stepZoom(1));
+btnZoomFit.addEventListener('click', () => setZoomFit(false));
+btnZoomActual.addEventListener('click', () => toggleZoomActual());
+
 btnMore.addEventListener('click', (ev) => {
   ev.stopPropagation();
+  closeDevicePopover();
   const show = !morePopEl.classList.contains('show');
   morePopEl.classList.toggle('show', show);
   btnMore.classList.toggle('active', show);
@@ -1557,6 +2033,9 @@ document.addEventListener('click', (ev) => {
   if (!morePopEl.contains(ev.target) && ev.target !== btnMore) {
     morePopEl.classList.remove('show');
     btnMore.classList.remove('active');
+  }
+  if (!devicePopEl.contains(ev.target) && !btnDevice.contains(ev.target) && ev.target !== btnChooseSim) {
+    closeDevicePopover();
   }
 });
 
@@ -1585,8 +2064,30 @@ typeInputEl.addEventListener('keydown', (ev) => {
 });
 
 window.addEventListener('keydown', (ev) => {
-  if (!current || !current.active || current.osFamily !== 'tvos') return;
+  if (ev.key === 'Escape') {
+    if (devicePopEl.classList.contains('show')) { closeDevicePopover(); return; }
+    if (morePopEl.classList.contains('show')) {
+      morePopEl.classList.remove('show');
+      btnMore.classList.remove('active');
+      return;
+    }
+  }
   if (document.activeElement === typeInputEl) return;
+  if (ev.code === 'Space' && !ev.metaKey && !ev.ctrlKey && !ev.altKey && (!current || current.osFamily !== 'tvos')) {
+    if (isStageOverflowing()) {
+      spacePanKey = true;
+      bezelWrapEl.classList.add('pan-ready');
+      ev.preventDefault();
+      return;
+    }
+  }
+  if (current && current.active && (ev.metaKey || ev.ctrlKey) && !ev.altKey) {
+    if (ev.key === '=' || ev.key === '+') { ev.preventDefault(); stepZoom(1); return; }
+    if (ev.key === '-' || ev.key === '_') { ev.preventDefault(); stepZoom(-1); return; }
+    if (ev.key === '0') { ev.preventDefault(); setZoomFit(false); return; }
+    if (ev.key === '1') { ev.preventDefault(); toggleZoomActual(); return; }
+  }
+  if (!current || !current.active || current.osFamily !== 'tvos') return;
   const map = {
     ArrowUp: 'up',
     ArrowDown: 'down',
@@ -1601,6 +2102,18 @@ window.addEventListener('keydown', (ev) => {
   ev.preventDefault();
   toast(BUTTON_LABELS[btn] || btn);
   void sendInput({ action: 'button', name: btn });
+});
+window.addEventListener('keyup', (ev) => {
+  if (ev.code === 'Space' && spacePanKey) {
+    spacePanKey = false;
+    bezelWrapEl.classList.remove('pan-ready');
+  }
+});
+window.addEventListener('blur', () => {
+  if (spacePanKey) {
+    spacePanKey = false;
+    bezelWrapEl.classList.remove('pan-ready');
+  }
 });
 
 document.getElementById('btn-connect').addEventListener('click', () => void refreshState(true));
@@ -1623,7 +2136,7 @@ window.orca.plugin.on('preview.chunk', handlePushedChunk);
 window.orca.plugin.on('preview.changed', (s) => {
   const sameStream = Boolean(
     s && s.active && streamKey &&
-    streamKey === ((s.deviceName || '') + '|' + (s.platform || '') + '|' + (s.osFamily || '') + '|' + (s.previewUrl || ''))
+    streamKey === ((s.udid || '') + '|' + (s.deviceName || '') + '|' + (s.platform || '') + '|' + (s.osFamily || '') + '|' + (s.previewUrl || ''))
   );
   applyState(s);
   void syncSubscription(Boolean(s && s.active), !hasFrame || !sameStream);
