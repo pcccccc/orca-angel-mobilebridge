@@ -1,0 +1,184 @@
+// Shapes shared by the worker, the panel and the platform adapters. Plain JSON only: they cross
+// the panel <-> worker bridge and live in orca.storage.
+
+/** Platforms Angel MobileBridge knows how to build. */
+export type Platform = 'ios' | 'android'
+
+/** Apple OS family for an iOS/tvOS destination. Defaults to `'ios'` when omitted. */
+export type AppleOsFamily = 'ios' | 'tvos'
+
+/** `simulator` is an Apple simulator (iOS/tvOS) or an Android emulator. */
+export type DestinationKind = 'simulator' | 'device'
+
+/** A paired remote Orca server (`--environment`). */
+export type RemoteEnvironment = {
+  id: string
+  name: string
+  /** Hostname or IP parsed from the environment's WebSocket endpoint (e.g. `192.0.2.10`). */
+  host?: string
+}
+
+/** How the worker executes build/discovery commands for a workspace. */
+export type RemoteTransportKind = 'local' | 'bridge' | 'ssh'
+
+/** What a workspace remembers as "run here". */
+export type Destination = {
+  platform: Platform
+  kind: DestinationKind
+  /** iOS/tvOS: the UDID. Android: the AVD name for an emulator, the adb serial for a device. */
+  udid: string
+  name: string
+  /** Apple destinations only: `'tvos'` for Apple TV, `'ios'` (or omitted) for iPhone/iPad. */
+  osFamily?: AppleOsFamily
+}
+
+export type Device = Destination & {
+  /** `booted`/`shutdown` for simulators, `connected`/`unavailable` for physical devices. */
+  state: 'booted' | 'shutdown' | 'connected' | 'unavailable'
+  /** Physical devices only. */
+  transport?: 'wifi' | 'cable'
+  os: string
+  /** Hardware marketing name when reported (e.g. `iPhone 14 Pro Max`, `iPad Air 11-inch (M3)`). */
+  model?: string
+  /** Physical device form factor for icon selection even when a device has a custom name. */
+  deviceType?: 'iphone' | 'ipad' | 'tv'
+  /** Why an unavailable physical device cannot be run on yet (e.g. `Enable Developer Mode`). */
+  unavailableReason?: string
+  /** Simulators only: what `simctl create` needs to make a sibling. */
+  deviceTypeId?: string
+  runtimeId?: string
+}
+
+/** An Xcode workspace or project, or a Gradle build, found in the worktree. `path` is absolute:
+ *  the .xcworkspace/.xcodeproj, or the folder with settings.gradle(.kts). */
+export type ProjectRef = {
+  platform: Platform
+  kind: 'workspace' | 'project' | 'gradle'
+  path: string
+  /** Path relative to the worktree, for display. */
+  label: string
+  /** Gradle's rootProject.name, the app's name on Android. */
+  name?: string
+  /** Optional 96x96 PNG data URI for the project's real App Icon. */
+  icon?: string
+}
+
+export type WorkspaceConfig = {
+  project?: string
+  /** iOS: the Xcode scheme. Android: the app module, such as `:app`. */
+  scheme?: string
+  /** iOS: Debug or Release. Android: the build variant, such as `debug`. */
+  configuration: string
+  destination?: Destination
+}
+
+export type RunPhase =
+  | 'idle'
+  | 'preparing'
+  | 'building'
+  | 'installing'
+  | 'launching'
+  | 'running'
+  | 'exited'
+  | 'stopped'
+  | 'failed'
+  | 'crashed'
+
+export type RunState = {
+  phase: RunPhase
+  message?: string
+  startedAt?: number
+  /** When the current phase began: drives the panel's progress animation. */
+  phaseStartedAt?: number
+  finishedAt?: number
+  /** The previous successful build of this worktree took this long; null while unknown. */
+  estimatedBuildMs?: number
+  /** Full build log on disk, and what the panel shows of it after a failure. */
+  logPath?: string
+  errors?: string[]
+  logTail?: string
+  /** Live trimmed build output shown while compiling/installing (not persisted to storage). */
+  liveLog?: string
+  /** Crash report on disk, and its summary, when the app crashed after launching. */
+  crashPath?: string
+  crashTitle?: string
+  crashSummary?: string
+  /** The Orca terminal that follows the run's output; closing it does not stop the run. */
+  terminalId?: string
+  /** The runner's process group, and the file its output goes to. */
+  pid?: number
+  outPath?: string
+  /** Remote status file path on the remote host (used to poll remote runs). */
+  statusPath?: string
+  destinationName?: string
+  destinationUdid?: string
+  destinationKind?: DestinationKind
+  destinationOsFamily?: AppleOsFamily
+  scheme?: string
+  /** Which app ran: older saved runs lack it. */
+  platform?: Platform
+  /** Transport that started this run (`local`, `bridge`, or `ssh`). */
+  transport?: RemoteTransportKind
+  /** Optional 96x96 PNG data URI of the running app's icon. */
+  appIcon?: string
+}
+
+export type WorkspaceInfo = {
+  /** The id Orca's terminal and workspace calls take (on the workspace's own host). */
+  id: string
+  /** The id local Orca Desktop reports in `workspace.readContext` / `workspace.list` for `workspace.open`. */
+  desktopId?: string
+  name: string
+  branch: string
+  path: string
+  /** Present when this worktree lives on a paired remote Orca server. */
+  environment?: RemoteEnvironment
+}
+
+/** A run in a worktree other than the focused one. */
+export type OtherRun = { workspace: WorkspaceInfo; run: RunState }
+
+export type MobileBridgeState = {
+  workspace: WorkspaceInfo | null
+  projects: ProjectRef[]
+  config: WorkspaceConfig
+  run: RunState
+  /** Runs in other worktrees that are in progress, running, or ended badly a moment ago. */
+  otherRuns: OtherRun[]
+  /** Whether Orca lets the plugin switch worktrees and focus terminals (`workspace:write`). */
+  canNavigate: boolean
+  /** How Angel MobileBridge talks to the focused workspace's host. */
+  transport?: RemoteTransportKind
+  /** Actionable error when a remote workspace could not be reached via Bridge or SSH. */
+  remoteError?: string
+}
+
+export const ACTIVE_PHASES: readonly RunPhase[] = [
+  'preparing',
+  'building',
+  'installing',
+  'launching'
+]
+
+export function isActive(phase: RunPhase): boolean {
+  return ACTIVE_PHASES.includes(phase)
+}
+
+/** Stable key for per-worktree state/storage: keeps local paths compatible while isolating
+ *  remote worktrees that happen to share the same path on another machine. */
+export function workspaceKey(workspace: Pick<WorkspaceInfo, 'path' | 'environment'>): string {
+  return workspace.environment ? `env:${workspace.environment.id}:${workspace.path}` : workspace.path
+}
+
+/** Whether Orca's built-in Emulator pane can preview this destination live. */
+export function supportsEmulatorPreview(destination: Destination | undefined): boolean {
+  if (!destination) return false
+  // iOS/tvOS simulators and Android emulators/USB+Wi-Fi phones all support Orca Emulator attach.
+  // Physical iOS/tvOS devices (devicectl) do not stream video through Orca Emulator.
+  return destination.kind === 'simulator' || destination.platform === 'android'
+}
+
+/** The simulator name Angel MobileBridge gives a worktree, matching "<worktree> iPhone" or "<worktree> Apple TV". */
+export function worktreeSimulatorName(workspaceName: string, osFamily: AppleOsFamily = 'ios'): string {
+  return osFamily === 'tvos' ? `${workspaceName} Apple TV` : `${workspaceName} iPhone`
+}

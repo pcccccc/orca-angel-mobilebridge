@@ -1,0 +1,1642 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Device Preview</title>
+<style>
+  /* 1:1 Apple Xcode 27.2 Device Hub visual tokens */
+  :root {
+    --dh-stage: var(--orca-bg, #161618);
+    --dh-pill-bg: rgba(58, 58, 60, 0.78);
+    --dh-pill-hover: rgba(255, 255, 255, 0.12);
+    --dh-pill-active-bg: rgba(255, 255, 255, 0.16);
+    --dh-pill-border: rgba(255, 255, 255, 0.13);
+    --dh-pill-rim: rgba(255, 255, 255, 0.17);
+    --dh-pill-shadow: 0 6px 20px rgba(0, 0, 0, 0.36), inset 0 0.5px 0 var(--dh-pill-rim);
+    --dh-popover-bg: rgba(42, 42, 45, 0.94);
+    --dh-divider: rgba(255, 255, 255, 0.22);
+    --dh-text: #f2f2f7;
+    --dh-muted: #8e8e93;
+    --dh-accent: #0a84ff;
+    --dh-ok: #30d158;
+    --dh-warn: #ff9f0a;
+    --dh-err: #ff453a;
+    --dh-bezel-bg: linear-gradient(160deg, #2b2b2e 0%, #171719 52%, #111113 100%);
+    --dh-screen-outline: rgba(255, 255, 255, 0.09);
+    --dh-bezel-shadow: 0 24px 60px rgba(0, 0, 0, 0.58), 0 4px 14px rgba(0, 0, 0, 0.32);
+    --dh-tip-bg: rgba(28, 28, 30, 0.95);
+  }
+  html.light {
+    --dh-stage: var(--orca-bg, #f6f6f8);
+    --dh-pill-bg: rgba(255, 255, 255, 0.84);
+    --dh-pill-hover: rgba(0, 0, 0, 0.07);
+    --dh-pill-active-bg: rgba(0, 0, 0, 0.10);
+    --dh-pill-border: rgba(0, 0, 0, 0.10);
+    --dh-pill-rim: rgba(255, 255, 255, 0.95);
+    --dh-pill-shadow: 0 4px 16px rgba(0, 0, 0, 0.11), inset 0 0.5px 0 var(--dh-pill-rim);
+    --dh-popover-bg: rgba(250, 250, 252, 0.95);
+    --dh-divider: rgba(0, 0, 0, 0.16);
+    --dh-text: #1c1c1e;
+    --dh-muted: #6e6e73;
+    --dh-accent: #007aff;
+    --dh-bezel-bg: linear-gradient(160deg, #2e2e32 0%, #19191c 55%, #121214 100%);
+    --dh-screen-outline: rgba(0, 0, 0, 0.10);
+    --dh-bezel-shadow: 0 20px 44px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.10);
+    --dh-tip-bg: rgba(28, 28, 30, 0.92);
+  }
+
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; width: 100%;
+    background: var(--dh-stage); color: var(--dh-text);
+    font: 12px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  body { display: flex; flex-direction: column; }
+
+  /* ── Top Device Hub Header (Frameless + Floating Glass Pills) ────────────────────────────── */
+  header {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 12px 16px 6px;
+    flex-shrink: 0; z-index: 20; position: relative;
+  }
+  .meta-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .dot {
+    width: 7px; height: 7px; border-radius: 50%; background: var(--dh-muted);
+    flex-shrink: 0; transition: background-color 180ms ease;
+  }
+  .dot.live { background: var(--dh-ok); box-shadow: 0 0 7px rgba(48, 209, 88, 0.50); }
+  .dot.poll { background: var(--dh-warn); }
+  .dot.err { background: var(--dh-err); }
+  .title-col { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .name {
+    font-size: 13px; font-weight: 600; letter-spacing: -0.01em; color: var(--dh-text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .sub {
+    font-size: 11px; color: var(--dh-muted); font-variant-numeric: tabular-nums;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
+  .top-pills { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .top-pill {
+    display: inline-flex; align-items: center; gap: 1px;
+    height: 32px; padding: 0 3px; border-radius: 999px;
+    background: var(--dh-pill-bg);
+    backdrop-filter: blur(22px) saturate(180%);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    border: 1px solid var(--dh-pill-border);
+    box-shadow: var(--dh-pill-shadow);
+  }
+  .top-pill.hidden { display: none; }
+  .pill-sep {
+    width: 1px; height: 16px; background: var(--dh-divider); margin: 0 4px; flex-shrink: 0;
+  }
+
+  /* ── Tactile Buttons + Instant Hover Tooltips ────────────────────────────────────────────── */
+  button {
+    appearance: none; border: none; background: transparent; color: var(--dh-text);
+    font: inherit; cursor: pointer; position: relative;
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    white-space: nowrap;
+    transition-property: background-color, color, transform, opacity;
+    transition-duration: 110ms; transition-timing-function: ease-out;
+  }
+  button:active { transform: scale(0.93); }
+  button:focus-visible { outline: 2px solid var(--dh-accent); outline-offset: 1px; }
+
+  [data-tip]::after {
+    content: attr(data-tip);
+    position: absolute; bottom: calc(100% + 10px); left: 50%;
+    transform: translateX(-50%) translateY(3px);
+    padding: 3px 8px; border-radius: 6px;
+    background: var(--dh-tip-bg); color: #f2f2f7;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.42);
+    font-size: 10.5px; font-weight: 500;
+    pointer-events: none; opacity: 0; z-index: 50;
+    transition-property: opacity, transform; transition-duration: 120ms; transition-timing-function: ease-out;
+  }
+  [data-tip]:hover::after { opacity: 1; transform: translateX(-50%) translateY(0); }
+  header [data-tip]::after {
+    bottom: auto; top: calc(100% + 9px); transform: translateX(-50%) translateY(-3px);
+  }
+  header [data-tip]:hover::after { transform: translateX(-50%) translateY(0); }
+  header .top-pills > :last-child > :last-child[data-tip]::after { left: auto; right: 0; transform: translateY(-3px); }
+  header .top-pills > :last-child > :last-child[data-tip]:hover::after { transform: translateY(0); }
+
+  .top-btn {
+    width: 28px; height: 26px; padding: 0; border-radius: 999px;
+    color: var(--dh-text); opacity: 0.78;
+  }
+  .top-btn svg { width: 16px; height: 16px; }
+  .top-btn:hover { background: var(--dh-pill-hover); opacity: 1; }
+  .top-btn.active { background: var(--dh-pill-active-bg); color: var(--dh-accent); opacity: 1; }
+
+  .res-btn {
+    height: 26px; padding: 0 8px; border-radius: 999px;
+    font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+    color: var(--dh-text); opacity: 0.86;
+  }
+  .res-btn:hover { background: var(--dh-pill-hover); opacity: 1; }
+
+  .primary-btn {
+    background: var(--dh-pill-bg); color: var(--dh-text); border-radius: 999px;
+    border: 1px solid var(--dh-pill-border); box-shadow: var(--dh-pill-shadow);
+    padding: 7px 20px; font-weight: 500; font-size: 12.5px;
+  }
+  .primary-btn:hover { background: var(--dh-pill-active-bg); }
+  .warn-btn {
+    border: 1px solid var(--dh-warn); color: var(--dh-warn); border-radius: 999px; padding: 3px 10px; font-size: 11px;
+  }
+  .warn-btn:hover { background: rgba(255, 159, 10, 0.14); }
+
+  /* ── More Actions Popover (••• — Lock, Siri, Duo Hinge Angle) ────────────────────────────── */
+  .more-pop {
+    display: none; flex-direction: column; gap: 4px;
+    position: absolute; top: 46px; right: 14px; min-width: 196px;
+    padding: 6px; border-radius: 14px;
+    background: var(--dh-popover-bg);
+    backdrop-filter: blur(26px) saturate(180%);
+    -webkit-backdrop-filter: blur(26px) saturate(180%);
+    border: 1px solid var(--dh-pill-border);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48), inset 0 0.5px 0 var(--dh-pill-rim);
+    z-index: 40;
+  }
+  .more-pop.show { display: flex; }
+  .menu-item {
+    width: 100%; justify-content: flex-start; gap: 8px;
+    height: 30px; padding: 0 10px; border-radius: 8px;
+    font-size: 12px; font-weight: 400; color: var(--dh-text);
+  }
+  .menu-item svg { width: 15px; height: 15px; opacity: 0.85; }
+  .menu-item:hover { background: var(--dh-pill-hover); }
+  .menu-sep { height: 1px; background: var(--dh-divider); margin: 3px 6px; opacity: 0.6; }
+  .hinge-row {
+    display: none; flex-direction: column; gap: 6px; padding: 5px 10px 6px;
+  }
+  .hinge-row.visible { display: flex; }
+  .hinge-head {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; color: var(--dh-muted);
+  }
+  .hinge-deg { font-weight: 600; color: var(--dh-text); font-variant-numeric: tabular-nums; }
+  .hinge-slider {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 4px;
+    border-radius: 99px; background: var(--dh-divider); outline: none; cursor: pointer;
+  }
+  .hinge-slider::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 14px; height: 14px; border-radius: 50%;
+    background: #fff; border: 1px solid rgba(0, 0, 0, 0.22);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.36); cursor: pointer;
+  }
+
+  /* ── Blocked Touch Banner ────────────────────────────────────────────────────────────────── */
+  .banner {
+    display: none; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 14px; background: rgba(255, 159, 10, 0.13);
+    border-bottom: 1px solid rgba(255, 159, 10, 0.30); color: var(--dh-text); font-size: 11px;
+    flex-shrink: 0;
+  }
+  .banner.show { display: flex; }
+
+  /* ── Main Device Hub Canvas ──────────────────────────────────────────────────────────────── */
+  .stage {
+    flex: 1; min-height: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    padding: 8px 16px 16px; position: relative; overflow: hidden;
+    background: radial-gradient(ellipse 72% 58% at 50% 46%, rgba(255, 255, 255, 0.032) 0%, transparent 72%);
+  }
+  html.light .stage {
+    background: radial-gradient(ellipse 72% 58% at 50% 46%, rgba(0, 0, 0, 0.025) 0%, transparent 72%);
+  }
+  .empty {
+    text-align: center; max-width: 260px; display: flex; flex-direction: column;
+    align-items: center; gap: 10px; color: var(--dh-muted);
+  }
+  .empty-icon {
+    width: 48px; height: 48px; border-radius: 14px;
+    background: var(--dh-pill-bg); border: 1px solid var(--dh-pill-border);
+    box-shadow: var(--dh-pill-shadow);
+    display: flex; align-items: center; justify-content: center; color: var(--dh-muted);
+  }
+  .empty-icon svg { width: 22px; height: 22px; }
+  .empty h3 { margin: 0; color: var(--dh-text); font-size: 13.5px; font-weight: 600; letter-spacing: -0.01em; }
+  .empty p { margin: 0; font-size: 11.5px; line-height: 1.45; }
+
+  /* Centered device bezel + bottom floating Device Hub pills */
+  .bezel-wrap {
+    flex: 1; min-height: 0; width: 100%;
+    display: none; align-items: center; justify-content: center; position: relative;
+  }
+  .bezel-wrap.visible { display: flex; }
+
+  /* Concentric titanium bezel: outer 34px = inner 27px + padding 7px */
+  .frame {
+    position: relative;
+    display: flex; align-items: center; justify-content: center;
+    padding: 7px;
+    border-radius: 34px;
+    background: var(--dh-bezel-bg);
+    box-shadow:
+      0 0 0 1px rgba(255, 255, 255, 0.12),
+      inset 0 1px 0 rgba(255, 255, 255, 0.12),
+      var(--dh-bezel-shadow);
+    flex-shrink: 0;
+  }
+  .frame.awaiting { display: none; }
+  .connecting {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 10px; color: var(--dh-muted); font-size: 12px; letter-spacing: -0.005em;
+  }
+  .connecting.hidden { display: none; }
+  .spinner {
+    width: 18px; height: 18px; border-radius: 50%;
+    border: 1.75px solid var(--dh-divider); border-top-color: var(--dh-text);
+    animation: dh-spin 720ms linear infinite;
+  }
+  @keyframes dh-spin { to { transform: rotate(360deg); } }
+  .frame.tv {
+    padding: 6px 6px 12px; border-radius: 14px;
+    background: linear-gradient(180deg, #27272a 0%, #141416 100%);
+  }
+  .frame.ipad {
+    padding: 8px; border-radius: 20px;
+  }
+  .frame.android {
+    padding: 6px; border-radius: 22px;
+  }
+  /* 1:1 iPhone Duo Closed bezel: flat straight left hinge spine + rounded right corners */
+  .frame.duo-closed {
+    border-radius: 8px 34px 34px 8px;
+  }
+  .screen-clip {
+    position: relative; border-radius: 27px; overflow: hidden; background: #000;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 0 0 1px var(--dh-screen-outline);
+  }
+  .frame.tv .screen-clip { border-radius: 8px; }
+  .frame.ipad .screen-clip { border-radius: 12px; }
+  .frame.android .screen-clip { border-radius: 16px; }
+  .frame.duo-closed .screen-clip { border-radius: 3px 27px 27px 3px; }
+
+  #screen { display: block; cursor: pointer; touch-action: none; }
+  .frame.tv #screen { cursor: default; }
+
+  /* Subtle translucent fold crease cue when iPhone Duo is in Partially Open (Book) pose */
+  #fold-crease {
+    position: absolute; pointer-events: none; opacity: 0; transition: opacity 220ms ease;
+    left: 50%; top: 0; bottom: 0; width: 14px; transform: translateX(-50%);
+    background: linear-gradient(90deg, transparent, rgba(0,0,0,0.34) 44%, rgba(255,255,255,0.16) 50%, rgba(0,0,0,0.34) 56%, transparent);
+  }
+  #fold-crease.horizontal {
+    left: 0; right: 0; top: 50%; bottom: auto; width: auto; height: 14px; transform: translateY(-50%);
+    background: linear-gradient(180deg, transparent, rgba(0,0,0,0.34) 44%, rgba(255,255,255,0.16) 50%, rgba(0,0,0,0.34) 56%, transparent);
+  }
+  #fold-crease.show { opacity: 1; }
+
+  #flash {
+    position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none;
+    transition: opacity 240ms ease-out;
+  }
+  #flash.go { opacity: 0.72; transition: none; }
+
+  #drag-dot {
+    position: absolute; width: 18px; height: 18px; border-radius: 50%;
+    border: 2px solid rgba(10, 132, 255, 0.95); background: rgba(10, 132, 255, 0.28);
+    transform: translate(-50%, -50%); pointer-events: none; display: none;
+  }
+  .ripple {
+    position: absolute; width: 26px; height: 26px; border-radius: 50%;
+    border: 2px solid rgba(10, 132, 255, 0.95); background: rgba(10, 132, 255, 0.28);
+    transform: translate(-50%, -50%) scale(0.35); opacity: 1; pointer-events: none;
+    transition-property: transform, opacity; transition-duration: 240ms; transition-timing-function: ease-out;
+  }
+  .ripple.go { transform: translate(-50%, -50%) scale(1.45); opacity: 0; }
+
+  /* ── 1:1 Xcode 27.2 Device Hub Bottom Floating Pills ─────────────────────────────────────── */
+  .hub-bar {
+    display: none; align-items: center; justify-content: center; flex-wrap: wrap;
+    gap: 10px; padding-top: 12px; flex-shrink: 0; position: relative; z-index: 15;
+  }
+  .hub-bar.visible { display: flex; }
+
+  .hub-pill {
+    display: inline-flex; align-items: center; gap: 2px;
+    height: 38px; padding: 0 5px; border-radius: 999px;
+    background: var(--dh-pill-bg);
+    backdrop-filter: blur(24px) saturate(180%);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    border: 1px solid var(--dh-pill-border);
+    box-shadow: var(--dh-pill-shadow);
+  }
+  .hub-pill.solo {
+    width: 38px; padding: 0; justify-content: center;
+  }
+  .hub-pill .sep {
+    width: 1px; height: 18px; background: var(--dh-divider); margin: 0 4px; flex-shrink: 0;
+  }
+
+  .hub-btn {
+    width: 34px; height: 32px; padding: 0; border-radius: 999px;
+    color: var(--dh-text); opacity: 0.94;
+  }
+  .hub-pill.solo .hub-btn { width: 34px; height: 34px; }
+  .hub-btn svg { width: 19px; height: 19px; }
+  .hub-btn:hover { background: var(--dh-pill-hover); opacity: 1; }
+  /* Exact Device Hub active posture tint: pure Apple System Blue on the icon itself */
+  .hub-btn.pose-active { color: var(--dh-accent); opacity: 1; }
+  .hub-btn.active { color: var(--dh-accent); opacity: 1; }
+
+  .deck-group { display: none; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
+  .deck-group.visible { display: flex; }
+
+  /* ── Expandable Floating Keyboard Input Capsule ──────────────────────────────────────────── */
+  .kbd-pop {
+    display: none; align-items: center; gap: 6px;
+    position: absolute; bottom: 64px; left: 50%; transform: translateX(-50%);
+    padding: 5px 6px 5px 14px; border-radius: 999px;
+    background: var(--dh-popover-bg);
+    backdrop-filter: blur(26px) saturate(180%);
+    -webkit-backdrop-filter: blur(26px) saturate(180%);
+    border: 1px solid var(--dh-pill-border);
+    box-shadow: var(--dh-pill-shadow);
+    width: min(330px, calc(100% - 28px));
+    z-index: 35;
+  }
+  .kbd-pop.show { display: flex; }
+  .kbd-pop input {
+    flex: 1; min-width: 0; border: none; background: transparent; color: var(--dh-text);
+    font: inherit; outline: none; padding: 3px 0;
+    user-select: text; -webkit-user-select: text;
+  }
+  .kbd-pop input::placeholder { color: var(--dh-muted); }
+  .kbd-send {
+    height: 24px; padding: 0 12px; border-radius: 999px;
+    background: var(--dh-accent); color: #fff; font-size: 11px; font-weight: 500;
+  }
+
+  /* ── Floating Pill Toast ─────────────────────────────────────────────────────────────────── */
+  .toast {
+    position: absolute; top: 8px; left: 50%; transform: translateX(-50%) translateY(-4px);
+    background: var(--dh-tip-bg);
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #f2f2f7; padding: 4px 12px; border-radius: 999px; font-size: 11px; font-weight: 500;
+    pointer-events: none; opacity: 0;
+    transition-property: opacity, transform; transition-duration: 160ms; transition-timing-function: ease-out;
+    max-width: 90%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    z-index: 45;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+    button:active { transform: none !important; }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .top-pill, .hub-pill, .more-pop, .kbd-pop, .toast { backdrop-filter: none; -webkit-backdrop-filter: none; }
+    .top-pill, .hub-pill, .more-pop, .kbd-pop { background: var(--dh-stage); }
+  }
+</style>
+</head>
+<body>
+  <header>
+    <div class="meta-wrap">
+      <span id="dot" class="dot"></span>
+      <div class="title-col">
+        <span id="title" class="name">Device Preview</span>
+        <span id="sub" class="sub">Idle</span>
+      </div>
+    </div>
+
+    <div class="top-pills">
+      <!-- Pill 1: Capture Keyboard + Light/Dark Appearance (matching Device Hub top bar) -->
+      <div id="pill-env" class="top-pill hidden">
+        <button id="btn-kbd" type="button" class="top-btn" data-action="keyboard" data-tip="Type Text" aria-label="Type Text">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2.25" y="4.75" width="15.5" height="10.5" rx="2.2"/>
+            <path d="M5.25 7.75h.75M8 7.75h.75M10.75 7.75h.75M13.5 7.75h.75M5.25 10.25h.75M8 10.25h.75M10.75 10.25h.75M13.5 10.25h.75M6.75 12.75h6.5"/>
+          </svg>
+        </button>
+        <button id="btn-appearance" type="button" class="top-btn" data-tip="Appearance" aria-label="Appearance">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+            <circle cx="10" cy="10" r="6.25"/>
+            <path d="M10 3.75A6.25 6.25 0 0 1 10 16.25Z" fill="currentColor" stroke="none"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Pill 2: Resolution + Pop-out + Reconnect + More Actions (•••) -->
+      <div class="top-pill">
+        <button id="btn-quality" type="button" class="res-btn" style="display:none" data-tip="Resolution: Auto / 1080p / Full">Auto</button>
+        <span id="hdr-sep" class="pill-sep" style="display:none"></span>
+        <button id="btn-pop" type="button" class="top-btn" style="display:none" data-tip="Open in Browser" aria-label="Open in Browser">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11.75 3.5h4.75v4.75"/>
+            <path d="M16.5 3.5 9.5 10.5"/>
+            <path d="M15.25 11.5v3.25a1.75 1.75 0 0 1-1.75 1.75H5.25A1.75 1.75 0 0 1 3.5 14.75V6.5a1.75 1.75 0 0 1 1.75-1.75H8.5"/>
+          </svg>
+        </button>
+        <button id="btn-refresh" type="button" class="top-btn" data-tip="Reconnect" aria-label="Reconnect">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16 10a6 6 0 1 1-1.6-4.05"/>
+            <path d="M16 3.75v2.75h-2.75"/>
+          </svg>
+        </button>
+        <button id="btn-more" type="button" class="top-btn" style="display:none" data-tip="More Actions" aria-label="More Actions">
+          <svg viewBox="0 0 20 20" fill="currentColor">
+            <circle cx="5.2" cy="10" r="1.35"/>
+            <circle cx="10" cy="10" r="1.35"/>
+            <circle cx="14.8" cy="10" r="1.35"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- More Actions Popover (•••) -->
+    <div id="more-pop" class="more-pop">
+      <button id="mi-lock" type="button" class="menu-item" data-btn="lock">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4.5" y="9" width="11" height="7.5" rx="2"/>
+          <path d="M7 9V6.5a3 3 0 0 1 6 0V9"/>
+        </svg>
+        <span>Lock / Side Button</span>
+      </button>
+      <button id="mi-siri" type="button" class="menu-item" data-btn="siri">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="10" cy="10" r="6.5"/>
+          <path d="M6.4 10.4c1.4-2.5 2.8 2.5 4.2 0 1.2-2 2.1-.4 3 0"/>
+        </svg>
+        <span>Siri</span>
+      </button>
+      <div id="hinge-sep" class="menu-sep" style="display:none"></div>
+      <div id="hinge-row" class="hinge-row">
+        <div class="hinge-head">
+          <span>Hinge Angle</span>
+          <span id="hinge-deg" class="hinge-deg">180°</span>
+        </div>
+        <input id="hinge-slider" class="hinge-slider" type="range" min="0" max="180" step="5" value="180" />
+      </div>
+    </div>
+  </header>
+
+  <div id="blocked-banner" class="banner">
+    <span>Touch blocked by Xcode Device Hub</span>
+    <button id="btn-unblock" class="warn-btn">Unlock Touch</button>
+  </div>
+
+  <main class="stage">
+    <div id="toast" class="toast"></div>
+
+    <div id="empty" class="empty">
+      <div class="empty-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="6" y="2.5" width="12" height="19" rx="3"/>
+          <path d="M10 18.5h4"/>
+        </svg>
+      </div>
+      <h3 id="empty-title">No active preview</h3>
+      <p id="empty-desc">Select a simulator or Android device in Angel MobileBridge, or click Connect below.</p>
+      <button id="btn-connect" class="primary-btn">Connect Preview</button>
+    </div>
+
+    <div id="bezel-wrap" class="bezel-wrap">
+      <div id="connecting" class="connecting">
+        <span class="spinner" aria-hidden="true"></span>
+        <span>Connecting to display…</span>
+      </div>
+      <div id="frame" class="frame awaiting">
+        <div class="screen-clip">
+          <canvas id="screen" width="390" height="844"></canvas>
+          <div id="fold-crease"></div>
+          <div id="flash"></div>
+          <div id="drag-dot"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Expandable keyboard text input -->
+    <form id="kbd-pop" class="kbd-pop">
+      <input id="type-input" type="text" placeholder="Type text to device…" autocomplete="off" />
+      <button type="submit" class="kbd-send">Send</button>
+    </form>
+
+    <!-- ── 1:1 Xcode 27.2 Device Hub Bottom Floating Pills ── -->
+    <div id="hub-bar" class="hub-bar">
+      <!-- iOS / iPhone / iPhone Duo (1:1 exact match to Xcode 27.2 Device Hub) -->
+      <div id="deck-ios" class="deck-group">
+        <!-- Left Pill: Home (3x3 grid) · Screenshot (camera.viewfinder) · App Switcher -->
+        <div class="hub-pill" role="toolbar" aria-label="Device Actions">
+          <button type="button" class="hub-btn" data-btn="home" data-tip="Home" aria-label="Home">
+            <svg viewBox="0 0 20 20" fill="currentColor">
+              <rect x="4" y="4" width="3.1" height="3.1" rx="0.85"/>
+              <rect x="8.45" y="4" width="3.1" height="3.1" rx="0.85"/>
+              <rect x="12.9" y="4" width="3.1" height="3.1" rx="0.85"/>
+              <rect x="4" y="8.45" width="3.1" height="3.1" rx="0.85"/>
+              <rect x="8.45" y="8.45" width="3.1" height="3.1" rx="0.85"/>
+              <rect x="12.9" y="8.45" width="3.1" height="3.1" rx="0.85"/>
+              <rect x="4" y="12.9" width="3.1" height="3.1" rx="0.85"/>
+              <rect x="8.45" y="12.9" width="3.1" height="3.1" rx="0.85"/>
+              <rect x="12.9" y="12.9" width="3.1" height="3.1" rx="0.85"/>
+            </svg>
+          </button>
+          <button type="button" class="hub-btn" data-action="screenshot" data-tip="Screenshot" aria-label="Screenshot">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3.2 6.4V4.8A1.6 1.6 0 0 1 4.8 3.2h1.6"/>
+              <path d="M13.6 3.2h1.6a1.6 1.6 0 0 1 1.6 1.6v1.6"/>
+              <path d="M16.8 13.6v1.6a1.6 1.6 0 0 1-1.6 1.6h-1.6"/>
+              <path d="M6.4 16.8H4.8a1.6 1.6 0 0 1-1.6-1.6v-1.6"/>
+              <path fill="currentColor" stroke="none" fill-rule="evenodd" d="M8.3 6.3h3.4l.75 1.15h1.15c.77 0 1.4.63 1.4 1.4v3.35c0 .77-.63 1.4-1.4 1.4H6.4c-.77 0-1.4-.63-1.4-1.4V8.85c0-.77.63-1.4 1.4-1.4h1.15L8.3 6.3ZM10 12.2a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5Z"/>
+            </svg>
+          </button>
+          <button type="button" class="hub-btn" data-btn="app_switcher" data-tip="App Switcher" aria-label="App Switcher">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="6.25" y="4.25" width="7.5" height="11.5" rx="1.8"/>
+              <path d="M3.5 6.75v6.5"/>
+              <path d="M16.5 6.75v6.5"/>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Right Pill: Solo Rotate Circle on standard iPhone, or [Rotate | Closed · Partially Open · Open] on iPhone Duo -->
+        <div id="ios-right-pill" class="hub-pill solo" role="toolbar" aria-label="Orientation and Posture">
+          <button type="button" id="btn-rotate-ios" class="hub-btn" data-action="rotate" data-tip="Rotate" aria-label="Rotate">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="6.5" y="6.5" width="7" height="7" rx="1.45"/>
+              <path d="M3.7 9.4A6.3 6.3 0 0 1 7.8 3.6"/>
+              <path d="M6.4 2.4 8.2 3.5 7 5.2"/>
+              <path d="M16.3 10.6a6.3 6.3 0 0 1-4.1 5.8"/>
+              <path d="M13.6 17.6 11.8 16.5 13 14.8"/>
+            </svg>
+          </button>
+          <span id="duo-sep" class="sep" style="display:none"></span>
+          <!-- 1:1 iPhone Duo Closed icon (straight left spine, rounded right corners, dot + home bar) -->
+          <button type="button" class="hub-btn duo-pose" style="display:none" data-pose="0" data-tip="Closed" aria-label="Closed">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path fill="currentColor" fill-opacity="0.22" d="M6 4.4C6 4.07 6.27 3.8 6.6 3.8h5c1.38 0 2.5 1.12 2.5 2.5v7.4c0 1.38-1.12 2.5-2.5 2.5h-5a.6.6 0 0 1-.6-.6V4.4Z"/>
+              <circle cx="11.6" cy="6.4" r="0.85" fill="currentColor" stroke="none"/>
+              <path d="M8.3 14.2h3.2" stroke-width="1.35"/>
+            </svg>
+          </button>
+          <!-- 1:1 iPhone Duo Partially Open icon (open hinged book silhouette) -->
+          <button type="button" class="hub-btn duo-pose" style="display:none" data-pose="120" data-tip="Partially Open" aria-label="Partially Open">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path fill="currentColor" fill-opacity="0.25" d="M3.4 5.5c0-.8.72-1.36 1.5-1.18L10 5.45l5.1-1.13c.78-.18 1.5.38 1.5 1.18v9c0 .8-.72 1.36-1.5 1.18L10 14.55l-5.1 1.13c-.78.18-1.5-.38-1.5-1.18v-9Z"/>
+            </svg>
+          </button>
+          <!-- 1:1 iPhone Duo Open icon (wide landscape tablet outline with home bar) -->
+          <button type="button" class="hub-btn duo-pose pose-active" style="display:none" data-pose="180" data-tip="Open" aria-label="Open">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2.9" y="4.5" width="14.2" height="11" rx="2.3" fill="currentColor" fill-opacity="0.24"/>
+              <path d="M7.9 13.5h4.2" stroke-width="1.3"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Apple TV 4K (1:1 exact match to Xcode 27.2 Device Hub: 5-icon Left Pill + 5-icon Right Pill) -->
+      <div id="deck-tv" class="deck-group">
+        <!-- Left Pill: Back (<) · Play/Pause (▷||) · Home (TV) · Screenshot · Siri -->
+        <div class="hub-pill" role="toolbar" aria-label="Apple TV Controls">
+          <button type="button" class="hub-btn" data-btn="menu" data-tip="Back (Esc)" aria-label="Back">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12.4 4.8 7.2 10l5.2 5.2"/>
+            </svg>
+          </button>
+          <button type="button" class="hub-btn" data-btn="play_pause" data-tip="Play/Pause (Space)" aria-label="Play/Pause">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3.8 5.6 10 10l-6.2 4.4V5.6Z"/>
+              <path d="M12.8 5.8v8.4M16 5.8v8.4"/>
+            </svg>
+          </button>
+          <button type="button" class="hub-btn" data-btn="home" data-tip="Home" aria-label="Home">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3.1" y="4.5" width="13.8" height="9" rx="1.6" fill="currentColor" fill-opacity="0.24"/>
+              <path d="M7.2 15.8h5.6"/>
+            </svg>
+          </button>
+          <button type="button" class="hub-btn" data-action="screenshot" data-tip="Screenshot" aria-label="Screenshot">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3.2 6.4V4.8A1.6 1.6 0 0 1 4.8 3.2h1.6"/>
+              <path d="M13.6 3.2h1.6a1.6 1.6 0 0 1 1.6 1.6v1.6"/>
+              <path d="M16.8 13.6v1.6a1.6 1.6 0 0 1-1.6 1.6h-1.6"/>
+              <path d="M6.4 16.8H4.8a1.6 1.6 0 0 1-1.6-1.6v-1.6"/>
+              <path fill="currentColor" stroke="none" fill-rule="evenodd" d="M8.3 6.3h3.4l.75 1.15h1.15c.77 0 1.4.63 1.4 1.4v3.35c0 .77-.63 1.4-1.4 1.4H6.4c-.77 0-1.4-.63-1.4-1.4V8.85c0-.77.63-1.4 1.4-1.4h1.15L8.3 6.3ZM10 12.2a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5Z"/>
+            </svg>
+          </button>
+          <button type="button" class="hub-btn" data-btn="siri" data-tip="Siri" aria-label="Siri">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="10" cy="10" r="6.3"/>
+              <path d="M6.5 10.4c1.35-2.4 2.75 2.4 4.1 0 1.15-2 2-.4 2.9 0"/>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Right Pill: Select (◎) · Up (↑) · Down (↓) · Left (←) · Right (→) — exact Device Hub order! -->
+        <div class="hub-pill" role="toolbar" aria-label="Apple TV Directional">
+          <button type="button" class="hub-btn" data-btn="select" data-tip="Select (Enter)" aria-label="Select">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6">
+              <circle cx="10" cy="10" r="6.4"/>
+              <circle cx="10" cy="10" r="3.1"/>
+            </svg>
+          </button>
+          <button type="button" class="hub-btn" data-btn="up" data-tip="Up (↑)" aria-label="Up">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="10" cy="10" r="6.4"/>
+              <path d="M10 13.1V7"/>
+              <path d="M7.4 9.5 10 6.9l2.6 2.6"/>
+            </svg>
+          </button>
+          <button type="button" class="hub-btn" data-btn="down" data-tip="Down (↓)" aria-label="Down">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="10" cy="10" r="6.4"/>
+              <path d="M10 6.9v6.1"/>
+              <path d="M7.4 10.5 10 13.1l2.6-2.6"/>
+            </svg>
+          </button>
+          <button type="button" class="hub-btn" data-btn="left" data-tip="Left (←)" aria-label="Left">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="10" cy="10" r="6.4"/>
+              <path d="M13.1 10H7"/>
+              <path d="M9.5 7.4 6.9 10l2.6 2.6"/>
+            </svg>
+          </button>
+          <button type="button" class="hub-btn" data-btn="right" data-tip="Right (→)" aria-label="Right">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="10" cy="10" r="6.4"/>
+              <path d="M6.9 10h6.1"/>
+              <path d="M10.5 7.4 13.1 10l-2.6 2.6"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Android (matching 2-pill Device Hub geometry) -->
+      <div id="deck-android" class="deck-group">
+        <div class="hub-pill" role="toolbar" aria-label="Android Navigation">
+          <button type="button" class="hub-btn" data-btn="back" data-tip="Back" aria-label="Back">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12.4 4.8 7.2 10l5.2 5.2"/></svg>
+          </button>
+          <button type="button" class="hub-btn" data-btn="home" data-tip="Home" aria-label="Home">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65"><circle cx="10" cy="10" r="5.1"/></svg>
+          </button>
+          <button type="button" class="hub-btn" data-btn="recents" data-tip="Recents" aria-label="Recents">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"><rect x="5" y="5" width="10" height="10" rx="2"/></svg>
+          </button>
+          <button type="button" class="hub-btn" data-action="screenshot" data-tip="Screenshot" aria-label="Screenshot">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3.2 6.4V4.8A1.6 1.6 0 0 1 4.8 3.2h1.6"/>
+              <path d="M13.6 3.2h1.6a1.6 1.6 0 0 1 1.6 1.6v1.6"/>
+              <path d="M16.8 13.6v1.6a1.6 1.6 0 0 1-1.6 1.6h-1.6"/>
+              <path d="M6.4 16.8H4.8a1.6 1.6 0 0 1-1.6-1.6v-1.6"/>
+              <path fill="currentColor" stroke="none" fill-rule="evenodd" d="M8.3 6.3h3.4l.75 1.15h1.15c.77 0 1.4.63 1.4 1.4v3.35c0 .77-.63 1.4-1.4 1.4H6.4c-.77 0-1.4-.63-1.4-1.4V8.85c0-.77.63-1.4 1.4-1.4h1.15L8.3 6.3ZM10 12.2a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5Z"/>
+            </svg>
+          </button>
+        </div>
+        <div class="hub-pill" role="toolbar" aria-label="Android Hardware">
+          <button type="button" id="btn-rotate-android" class="hub-btn" data-action="rotate" data-tip="Rotate" aria-label="Rotate">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="6.5" y="6.5" width="7" height="7" rx="1.45"/>
+              <path d="M3.7 9.4A6.3 6.3 0 0 1 7.8 3.6"/>
+              <path d="M6.4 2.4 8.2 3.5 7 5.2"/>
+              <path d="M16.3 10.6a6.3 6.3 0 0 1-4.1 5.8"/>
+              <path d="M13.6 17.6 11.8 16.5 13 14.8"/>
+            </svg>
+          </button>
+          <span class="sep"></span>
+          <button type="button" class="hub-btn" data-btn="power" data-tip="Power" aria-label="Power">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M10 3.5v6"/><path d="M6.4 5.6a5.8 5.8 0 1 0 7.2 0"/></svg>
+          </button>
+          <button type="button" class="hub-btn" data-btn="volume_down" data-tip="Volume Down" aria-label="Volume Down">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.8h3l4-3.4v11.2l-4-3.4h-3V7.8Z"/><path d="M13.2 10h3.6"/></svg>
+          </button>
+          <button type="button" class="hub-btn" data-btn="volume_up" data-tip="Volume Up" aria-label="Volume Up">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.8h3l4-3.4v11.2l-4-3.4h-3V7.8Z"/><path d="M13 10h3.8M14.9 8.1v3.8"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+<script>
+const dot = document.getElementById('dot');
+const titleEl = document.getElementById('title');
+const subEl = document.getElementById('sub');
+const emptyEl = document.getElementById('empty');
+const emptyTitleEl = document.getElementById('empty-title');
+const emptyDescEl = document.getElementById('empty-desc');
+const bezelWrapEl = document.getElementById('bezel-wrap');
+const connectingEl = document.getElementById('connecting');
+const frameEl = document.getElementById('frame');
+const canvasEl = document.getElementById('screen');
+const ctx = canvasEl.getContext('2d', { alpha: false });
+const foldCreaseEl = document.getElementById('fold-crease');
+const flashEl = document.getElementById('flash');
+const dragDot = document.getElementById('drag-dot');
+const hubBarEl = document.getElementById('hub-bar');
+const deckIosEl = document.getElementById('deck-ios');
+const deckTvEl = document.getElementById('deck-tv');
+const deckAndroidEl = document.getElementById('deck-android');
+const iosRightPill = document.getElementById('ios-right-pill');
+const duoSepEl = document.getElementById('duo-sep');
+const duoPoseBtns = Array.from(document.querySelectorAll('.duo-pose'));
+const pillEnvEl = document.getElementById('pill-env');
+const kbdPopEl = document.getElementById('kbd-pop');
+const typeInputEl = document.getElementById('type-input');
+const morePopEl = document.getElementById('more-pop');
+const btnMore = document.getElementById('btn-more');
+const hingeSepEl = document.getElementById('hinge-sep');
+const hingeRowEl = document.getElementById('hinge-row');
+const hingeSliderEl = document.getElementById('hinge-slider');
+const hingeDegEl = document.getElementById('hinge-deg');
+const blockedBanner = document.getElementById('blocked-banner');
+const btnQuality = document.getElementById('btn-quality');
+const hdrSep = document.getElementById('hdr-sep');
+const btnAppearance = document.getElementById('btn-appearance');
+const btnPop = document.getElementById('btn-pop');
+const toastEl = document.getElementById('toast');
+
+let current = null;
+let heartbeatTimer = null;
+let frameWatchdog = null;
+let watchdogStep = 0;
+let pullingFallback = false;
+let hasFrame = false;
+let deviceKey = '';
+let streamKey = '';
+let chunkBuffer = null;
+let drawing = false;
+let queuedFrame = null;
+let orientation = 'portrait';
+let appliedRotationDeg = 0;
+let lastDuoInner = false;
+let hingeAngle = 180;
+let appearance = 'light';
+let quality = 'auto';
+let lastFrameData = null;
+let toastTimer = null;
+let fpsIdleTimer = null;
+const frameTimes = [];
+
+function toast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2000);
+}
+
+function updateFpsLabel(mode) {
+  const now = performance.now();
+  frameTimes.push(now);
+  while (frameTimes.length && now - frameTimes[0] > 1500) frameTimes.shift();
+  const fps = frameTimes.length > 1
+    ? Math.round(((frameTimes.length - 1) * 1000) / Math.max(1, now - frameTimes[0]))
+    : 0;
+  const host = (current && current.host) || 'local';
+  const text = mode === 'mjpeg' ? (fps >= 2 ? host + ' · ' + fps + ' fps' : host) : 'Snapshot · ' + host;
+  if (current) subEl.textContent = text;
+  clearTimeout(fpsIdleTimer);
+  fpsIdleTimer = setTimeout(() => {
+    frameTimes.length = 0;
+    if (current && current.active) {
+      subEl.textContent = mode === 'mjpeg' ? host : 'Snapshot · ' + host;
+    }
+  }, 1800);
+}
+
+function updateRotateButtons() {
+  const isRotated = orientation !== 'portrait';
+  const duoInner = Boolean(current && current.isFoldable && lastDuoInner);
+  const tip = duoInner
+    ? (isRotated ? 'Rotate to Landscape' : 'Rotate to Portrait')
+    : (isRotated ? 'Rotate to Portrait' : 'Rotate to Landscape');
+  for (const el of document.querySelectorAll('[data-action="rotate"]')) {
+    el.classList.toggle('active', isRotated);
+    el.setAttribute('data-tip', tip);
+  }
+}
+
+function updateAppearanceButton() {
+  btnAppearance.classList.toggle('active', appearance === 'dark');
+  btnAppearance.setAttribute('data-tip', appearance === 'dark' ? 'Switch to Light' : 'Switch to Dark');
+}
+
+function updateQualityButton() {
+  const labels = { auto: 'Auto', fast: 'Fast', hd: '1080p', full: 'Full' };
+  const tips = {
+    auto: 'Auto Retina (720p motion + Full static)',
+    fast: 'Fast Low-Bandwidth (560p · ideal for VPN/Internet)',
+    hd: '1080p HD',
+    full: 'Full Native Retina'
+  };
+  btnQuality.textContent = labels[quality] || 'Auto';
+  btnQuality.setAttribute('data-tip', tips[quality] || tips.auto);
+}
+
+function updateHingeUI(angle) {
+  hingeAngle = Math.round(Math.max(0, Math.min(180, Number(angle) || 0)));
+  hingeSliderEl.value = String(hingeAngle);
+  hingeDegEl.textContent = hingeAngle + '°';
+  for (const btn of duoPoseBtns) {
+    const p = Number(btn.getAttribute('data-pose'));
+    const match = (p === 0 && hingeAngle <= 15) ||
+      (p === 120 && hingeAngle > 15 && hingeAngle < 165) ||
+      (p === 180 && hingeAngle >= 165);
+    btn.classList.toggle('pose-active', match);
+  }
+  const showCrease = Boolean(current && current.isFoldable && hingeAngle > 15 && hingeAngle < 165);
+  foldCreaseEl.classList.toggle('show', showCrease);
+  foldCreaseEl.classList.toggle('horizontal', canvasEl.height > canvasEl.width);
+  frameEl.classList.toggle('duo-closed', Boolean(current && current.isFoldable && hingeAngle <= 15));
+}
+
+function syncFrameVisibility() {
+  frameEl.classList.toggle('awaiting', !hasFrame);
+  connectingEl.classList.toggle('hidden', hasFrame);
+}
+
+function clearFrameWatchdog() {
+  if (frameWatchdog) {
+    clearTimeout(frameWatchdog);
+    frameWatchdog = null;
+  }
+}
+
+async function pullOneFrame() {
+  if (pullingFallback || hasFrame || !current || !current.active || document.visibilityState === 'hidden') return;
+  pullingFallback = true;
+  try {
+    const first = await window.orca.plugin.request('preview.frame', { afterSeq: 0 }, { timeoutMs: 8000 });
+    if (!first || !first.ok || !first.seq || !first.chunk) return;
+    let b64 = first.chunk;
+    const totalLength = Number(first.totalLength) || b64.length;
+    let offset = b64.length;
+    while (offset < totalLength && !hasFrame) {
+      const part = await window.orca.plugin.request(
+        'preview.frame',
+        { seq: first.seq, offset },
+        { timeoutMs: 8000 }
+      );
+      if (!part || !part.ok || !part.chunk) return;
+      b64 += part.chunk;
+      offset += part.chunk.length;
+    }
+    if (!hasFrame && b64.length >= totalLength) {
+      scheduleDraw(b64, first.mime || 'image/jpeg', first.mode || 'mjpeg', Boolean(first.duoInner));
+    }
+  } catch {
+    // Watchdog step 2 will re-open the preview session if still needed.
+  } finally {
+    pullingFallback = false;
+  }
+}
+
+function armFrameWatchdog() {
+  clearFrameWatchdog();
+  if (!current || !current.active || hasFrame || document.visibilityState === 'hidden' || watchdogStep >= 2) return;
+  const delay = watchdogStep === 0 ? 1800 : 3000;
+  frameWatchdog = setTimeout(() => {
+    frameWatchdog = null;
+    if (!current || !current.active || hasFrame || document.visibilityState === 'hidden') return;
+    if (watchdogStep === 0) {
+      watchdogStep = 1;
+      void syncSubscription(true, true);
+      void pullOneFrame();
+      armFrameWatchdog();
+    } else {
+      watchdogStep = 2;
+      void refreshState(true);
+    }
+  }, delay);
+}
+
+function applyState(s) {
+  const prevOrientation = orientation;
+  current = s;
+  if (!s || !s.active) {
+    hasFrame = false;
+    lastFrameData = null;
+    deviceKey = '';
+    streamKey = '';
+    chunkBuffer = null;
+    watchdogStep = 0;
+    clearFrameWatchdog();
+    syncFrameVisibility();
+    dot.className = 'dot';
+    titleEl.textContent = 'Device Preview';
+    subEl.textContent = s && s.error ? 'Unavailable' : 'Idle';
+    emptyEl.style.display = 'flex';
+    emptyTitleEl.textContent = s && s.error ? 'Preview unavailable' : 'No active preview';
+    emptyDescEl.textContent = (s && s.error) || 'Select a simulator or Android device in Angel MobileBridge, or click Connect below.';
+    bezelWrapEl.classList.remove('visible');
+    hubBarEl.classList.remove('visible');
+    pillEnvEl.classList.add('hidden');
+    btnQuality.style.display = 'none';
+    hdrSep.style.display = 'none';
+    btnPop.style.display = 'none';
+    btnMore.style.display = 'none';
+    morePopEl.classList.remove('show');
+    blockedBanner.classList.remove('show');
+    kbdPopEl.classList.remove('show');
+    return;
+  }
+  const nextDeviceKey = (s.deviceName || '') + '|' + (s.platform || '') + '|' + (s.osFamily || '');
+  const nextStreamKey = nextDeviceKey + '|' + (s.previewUrl || '');
+  if (deviceKey && nextDeviceKey !== deviceKey) {
+    hasFrame = false;
+    lastFrameData = null;
+    watchdogStep = 0;
+  }
+  if (streamKey && nextStreamKey !== streamKey) {
+    chunkBuffer = null;
+    frameTimes.length = 0;
+  }
+  deviceKey = nextDeviceKey;
+  streamKey = nextStreamKey;
+
+  const isTv = s.osFamily === 'tvos';
+  const isAndroid = s.platform === 'android';
+  const isDuo = Boolean(s.isFoldable);
+  const isIpad = !isTv && (/\bipad\b/i.test(s.deviceName || '') || (isAndroid && /\btablet\b|\bpad\b/i.test(s.deviceName || '')));
+
+  titleEl.textContent = s.deviceName || 'Simulator';
+  subEl.textContent = s.mode === 'mjpeg' ? (s.host || 'local') : 'Snapshot · ' + (s.host || 'local');
+  dot.className = s.mode === 'mjpeg' ? 'dot live' : 'dot poll';
+  emptyEl.style.display = 'none';
+  bezelWrapEl.classList.add('visible');
+  const baseFrameClass = isTv ? 'frame tv' : isIpad ? 'frame ipad' : isAndroid ? 'frame android' : 'frame';
+  frameEl.className = hasFrame ? baseFrameClass : baseFrameClass + ' awaiting';
+  syncFrameVisibility();
+  hubBarEl.classList.add('visible');
+
+  pillEnvEl.classList.remove('hidden');
+  btnQuality.style.display = 'inline-flex';
+  hdrSep.style.display = 'inline-block';
+  btnPop.style.display = s.previewUrl && window.orca.shell ? 'inline-flex' : 'none';
+  btnMore.style.display = !isAndroid ? 'inline-flex' : 'none';
+  document.getElementById('mi-lock').style.display = isTv ? 'none' : 'inline-flex';
+  hingeSepEl.style.display = isDuo ? 'block' : 'none';
+  hingeRowEl.classList.toggle('visible', isDuo);
+
+  deckIosEl.classList.toggle('visible', !isAndroid && !isTv);
+  deckTvEl.classList.toggle('visible', isTv);
+  deckAndroidEl.classList.toggle('visible', isAndroid);
+
+  // iPhone Duo: Right pill expands from solo Rotate circle into [Rotate | Closed · Book · Open]
+  iosRightPill.classList.toggle('solo', !isDuo);
+  duoSepEl.style.display = isDuo ? 'inline-block' : 'none';
+  for (const b of duoPoseBtns) b.style.display = isDuo ? 'inline-flex' : 'none';
+
+  orientation = (s.orientation === 'landscape_left' || s.orientation === 'landscape_right') ? s.orientation : 'portrait';
+  appearance = s.appearance === 'dark' ? 'dark' : 'light';
+  quality = (s.quality === 'fast' || s.quality === 'hd' || s.quality === 'full') ? s.quality : 'auto';
+  updateRotateButtons();
+  updateAppearanceButton();
+  updateQualityButton();
+  updateHingeUI(typeof s.hingeAngle === 'number' ? s.hingeAngle : 180);
+  if (hasFrame && lastFrameData && prevOrientation !== orientation) {
+    void drawBase64Frame(lastFrameData.b64, lastFrameData.mime, lastFrameData.duoInner);
+  }
+  if (!hasFrame) armFrameWatchdog();
+  requestAnimationFrame(fitCanvas);
+}
+
+function base64ToBlob(b64, mime) {
+  const bin = atob(b64);
+  const len = bin.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+function fitCanvas() {
+  if (!canvasEl.width || !canvasEl.height || !bezelWrapEl.clientWidth || !bezelWrapEl.clientHeight) return;
+  const isTv = Boolean(current && current.osFamily === 'tvos');
+  const bezelPadX = isTv ? 16 : 20;
+  const bezelPadY = isTv ? 22 : 20;
+  const maxW = Math.max(120, bezelWrapEl.clientWidth - bezelPadX);
+  const maxH = Math.max(120, bezelWrapEl.clientHeight - bezelPadY);
+  const scale = Math.min(maxW / canvasEl.width, maxH / canvasEl.height);
+  canvasEl.style.width = Math.max(1, Math.floor(canvasEl.width * scale)) + 'px';
+  canvasEl.style.height = Math.max(1, Math.floor(canvasEl.height * scale)) + 'px';
+}
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(() => fitCanvas()).observe(bezelWrapEl);
+}
+window.addEventListener('resize', fitCanvas);
+
+async function drawBase64Frame(b64, mime, duoInner) {
+  const prevDuoInner = lastDuoInner;
+  const isInner = typeof duoInner === 'boolean' ? duoInner : lastDuoInner;
+  lastDuoInner = isInner;
+  lastFrameData = { b64, mime, duoInner: isInner };
+  if (prevDuoInner !== isInner) updateRotateButtons();
+  if (current && current.isFoldable) {
+    if (!isInner && hingeAngle > 15) updateHingeUI(0);
+    else if (isInner && hingeAngle <= 15) updateHingeUI(180);
+  }
+  const blob = base64ToBlob(b64, mime);
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const canRotate = !current || (current.platform !== 'android' && current.osFamily !== 'tvos');
+    const baseDeg = canRotate && isInner && bitmap.height > bitmap.width ? 90 : 0;
+    const orientDeg = !canRotate || bitmap.height <= bitmap.width
+      ? 0
+      : orientation === 'landscape_left'
+        ? 90
+        : orientation === 'landscape_right'
+          ? 270
+          : 0;
+    const totalDeg = (baseDeg + orientDeg) % 360;
+    appliedRotationDeg = totalDeg;
+    const swap = totalDeg === 90 || totalDeg === 270;
+    const targetW = swap ? bitmap.height : bitmap.width;
+    const targetH = swap ? bitmap.width : bitmap.height;
+    if (canvasEl.width !== targetW || canvasEl.height !== targetH) {
+      canvasEl.width = targetW;
+      canvasEl.height = targetH;
+      fitCanvas();
+    }
+    ctx.save();
+    if (totalDeg === 90) {
+      ctx.translate(targetW, 0);
+      ctx.rotate(Math.PI / 2);
+    } else if (totalDeg === 180) {
+      ctx.translate(targetW, targetH);
+      ctx.rotate(Math.PI);
+    } else if (totalDeg === 270) {
+      ctx.translate(0, targetH);
+      ctx.rotate(-Math.PI / 2);
+    }
+    ctx.drawImage(bitmap, 0, 0);
+    ctx.restore();
+    foldCreaseEl.classList.toggle('horizontal', targetH > targetW);
+    if (!hasFrame) {
+      hasFrame = true;
+      watchdogStep = 0;
+      clearFrameWatchdog();
+      syncFrameVisibility();
+      requestAnimationFrame(fitCanvas);
+    }
+  } finally {
+    bitmap.close();
+  }
+}
+
+function scheduleDraw(b64, mime, mode, duoInner) {
+  queuedFrame = { b64, mime, mode, duoInner };
+  if (drawing) return;
+  drawing = true;
+  (async () => {
+    while (queuedFrame) {
+      const next = queuedFrame;
+      queuedFrame = null;
+      try {
+        await drawBase64Frame(next.b64, next.mime, next.duoInner);
+        dot.className = next.mode === 'mjpeg' ? 'dot live' : 'dot poll';
+        updateFpsLabel(next.mode);
+      } catch {
+        // Skip corrupt frame cleanly.
+      }
+    }
+    drawing = false;
+  })();
+}
+
+function handlePushedChunk(pkt) {
+  if (!pkt || !pkt.seq || !pkt.chunk) return;
+  const total = Math.max(1, Number(pkt.total) || 1);
+  const idx = Math.max(0, Number(pkt.idx) || 0);
+  const duoInner = Boolean(pkt.duoInner);
+  if (total === 1) {
+    chunkBuffer = null;
+    scheduleDraw(pkt.chunk, pkt.mime || 'image/jpeg', pkt.mode || 'mjpeg', duoInner);
+    return;
+  }
+  if (!chunkBuffer || chunkBuffer.seq !== pkt.seq) {
+    chunkBuffer = {
+      seq: pkt.seq,
+      total,
+      received: 0,
+      parts: new Array(total),
+      mime: pkt.mime || 'image/jpeg',
+      mode: pkt.mode || 'mjpeg',
+      duoInner
+    };
+  }
+  if (idx < chunkBuffer.total && chunkBuffer.parts[idx] === undefined) {
+    chunkBuffer.parts[idx] = pkt.chunk;
+    chunkBuffer.received++;
+  }
+  if (chunkBuffer.received >= chunkBuffer.total) {
+    const done = chunkBuffer;
+    chunkBuffer = null;
+    scheduleDraw(done.parts.join(''), done.mime, done.mode, done.duoInner);
+  }
+}
+
+function stopHeartbeat() {
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+}
+
+function startHeartbeat() {
+  stopHeartbeat();
+  heartbeatTimer = setInterval(() => {
+    if (!current || !current.active || document.visibilityState === 'hidden') {
+      stopHeartbeat();
+      return;
+    }
+    void window.orca.plugin.request('preview.subscribe', { active: true, reset: !hasFrame }, { timeoutMs: 8000 })
+      .then((st) => {
+        if (st && !st.active && current && current.active) {
+          void refreshState(true);
+        }
+      })
+      .catch(() => undefined);
+  }, 4500);
+}
+
+async function syncSubscription(active, forceReset) {
+  const want = Boolean(active && current && current.active && document.visibilityState !== 'hidden');
+  const needReset = Boolean(want && (forceReset || !hasFrame));
+  if (needReset) chunkBuffer = null;
+  try {
+    const st = await window.orca.plugin.request(
+      'preview.subscribe',
+      { active: want, ...(needReset ? { reset: true } : {}) },
+      { timeoutMs: 8000 }
+    );
+    if (want && st && !st.active) {
+      void refreshState(true);
+      return;
+    }
+  } catch {
+    // Heartbeat & watchdog will retry quietly.
+  }
+  if (want) {
+    startHeartbeat();
+    if (!hasFrame) armFrameWatchdog();
+  } else {
+    stopHeartbeat();
+    clearFrameWatchdog();
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    clearFrameWatchdog();
+    void syncSubscription(false, false);
+    return;
+  }
+  if (current && current.active) {
+    if (hasFrame && lastFrameData) {
+      void drawBase64Frame(lastFrameData.b64, lastFrameData.mime, lastFrameData.duoInner);
+    }
+    watchdogStep = 0;
+    void syncSubscription(true, true);
+  } else {
+    void refreshState(false).then(() => {
+      if (!current || !current.active) void refreshState(true);
+    });
+  }
+});
+
+window.addEventListener('pagehide', () => {
+  stopHeartbeat();
+  clearFrameWatchdog();
+  void window.orca.plugin.request('preview.subscribe', { active: false }, { timeoutMs: 2000 }).catch(() => undefined);
+});
+
+async function refreshState(forceAttach) {
+  try {
+    if (forceAttach) {
+      subEl.textContent = 'Connecting…';
+      await window.orca.plugin.request('preview.open', {}, { timeoutMs: 45000 });
+    }
+    const want = document.visibilityState !== 'hidden';
+    // Clear any stale partial chunk BEFORE subscribing so chunks pushed by subscribe are never wiped.
+    chunkBuffer = null;
+    frameTimes.length = 0;
+    const s = await window.orca.plugin.request(
+      'preview.subscribe',
+      { active: want, reset: Boolean(want && (forceAttach || !hasFrame)) },
+      { timeoutMs: 15000 }
+    );
+    applyState(s);
+    if (s && s.active && want) {
+      startHeartbeat();
+      if (!hasFrame) armFrameWatchdog();
+    } else {
+      stopHeartbeat();
+      clearFrameWatchdog();
+    }
+  } catch (e) {
+    applyState({ active: false, error: e.message || 'Failed to connect' });
+  }
+}
+
+async function sendInput(payload, retried) {
+  try {
+    const res = await window.orca.plugin.request('preview.input', payload, { timeoutMs: 15000 });
+    if (!res || !res.ok) {
+      if (res && res.code === 'emulator_input_blocked') {
+        blockedBanner.classList.add('show');
+        toast('Touch blocked by Xcode Device Hub — click Unlock Touch');
+      } else {
+        toast((res && res.error) || 'Input failed');
+      }
+      return false;
+    }
+    if (payload.action === 'unblock') {
+      blockedBanner.classList.remove('show');
+      toast('Touch unlocked');
+      void syncSubscription(true, true);
+    }
+    return true;
+  } catch (e) {
+    if (!retried && e && (e.code === 'rate_limited' || /too many/i.test(String(e.message)))) {
+      const waitMs = Math.max(120, Math.min(1200, Number(e.retryAfterMs) || 250));
+      await new Promise((r) => setTimeout(r, waitMs));
+      return sendInput(payload, true);
+    }
+    toast(e.message || 'Input error');
+    return false;
+  }
+}
+
+function toSensorCoords(vx, vy) {
+  let rx = vx;
+  let ry = vy;
+  if (appliedRotationDeg === 90) { rx = vy; ry = 1 - vx; }
+  else if (appliedRotationDeg === 180) { rx = 1 - vx; ry = 1 - vy; }
+  else if (appliedRotationDeg === 270) { rx = 1 - vy; ry = vx; }
+  return {
+    x: Number(Math.max(0, Math.min(1, rx)).toFixed(4)),
+    y: Number(Math.max(0, Math.min(1, ry)).toFixed(4))
+  };
+}
+
+function normCoords(ev) {
+  const r = canvasEl.getBoundingClientRect();
+  if (!r.width || !r.height) return null;
+  const vx = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+  const vy = Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height));
+  const s = toSensorCoords(vx, vy);
+  return { x: s.x, y: s.y, vx, vy, px: ev.clientX - r.left, py: ev.clientY - r.top };
+}
+
+function showRipple(px, py) {
+  const clip = canvasEl.parentElement;
+  const el = document.createElement('div');
+  el.className = 'ripple';
+  el.style.left = px + 'px';
+  el.style.top = py + 'px';
+  clip.appendChild(el);
+  requestAnimationFrame(() => el.classList.add('go'));
+  setTimeout(() => el.remove(), 260);
+}
+
+function interpolateSwipe(p1, p2, steps) {
+  const pts = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    pts.push({
+      x: Number((p1.x + (p2.x - p1.x) * t).toFixed(4)),
+      y: Number((p1.y + (p2.y - p1.y) * t).toFixed(4))
+    });
+  }
+  return pts;
+}
+
+let drag = null;
+canvasEl.addEventListener('pointerdown', (ev) => {
+  morePopEl.classList.remove('show');
+  if (ev.button !== 0 || !current || !current.active || current.osFamily === 'tvos') return;
+  const pt = normCoords(ev);
+  if (!pt) return;
+  canvasEl.setPointerCapture(ev.pointerId);
+  drag = {
+    startX: ev.clientX,
+    startY: ev.clientY,
+    points: [{ x: pt.x, y: pt.y }],
+    lastPx: pt.px,
+    lastPy: pt.py
+  };
+  dragDot.style.left = pt.px + 'px';
+  dragDot.style.top = pt.py + 'px';
+  dragDot.style.display = 'block';
+});
+
+canvasEl.addEventListener('pointermove', (ev) => {
+  if (!drag) return;
+  const pt = normCoords(ev);
+  if (!pt) return;
+  dragDot.style.left = pt.px + 'px';
+  dragDot.style.top = pt.py + 'px';
+  const last = drag.points[drag.points.length - 1];
+  if (Math.hypot(pt.x - last.x, pt.y - last.y) >= 0.015 && drag.points.length < 24) {
+    drag.points.push({ x: pt.x, y: pt.y });
+  }
+  drag.lastPx = pt.px;
+  drag.lastPy = pt.py;
+});
+
+function finishDrag(ev) {
+  if (!drag) return;
+  const state = drag;
+  drag = null;
+  dragDot.style.display = 'none';
+  const pt = normCoords(ev);
+  const dist = Math.hypot(ev.clientX - state.startX, ev.clientY - state.startY);
+  if (dist < 8) {
+    const p = pt || { x: state.points[0].x, y: state.points[0].y, px: state.lastPx, py: state.lastPy };
+    showRipple(p.px, p.py);
+    void sendInput({ action: 'tap', x: p.x, y: p.y });
+  } else {
+    const endPt = pt ? { x: pt.x, y: pt.y } : state.points[state.points.length - 1];
+    const pts = state.points.length >= 6 ? [...state.points, endPt] : interpolateSwipe(state.points[0], endPt, 5);
+    void sendInput({ action: 'gesture', points: pts });
+  }
+}
+canvasEl.addEventListener('pointerup', finishDrag);
+canvasEl.addEventListener('pointercancel', () => {
+  drag = null;
+  dragDot.style.display = 'none';
+});
+
+let wheelInFlight = false;
+let wheelPendingDy = 0;
+let wheelAnchor = null;
+let wheelTimer = null;
+function flushWheel() {
+  wheelTimer = null;
+  if (wheelInFlight || !wheelPendingDy || !wheelAnchor || !current || !current.active) return;
+  const rawDy = wheelPendingDy;
+  const anchor = wheelAnchor;
+  wheelPendingDy = 0;
+  // Scale proportional to accumulated scroll distance, clamped to a comfortable single-screen flick.
+  const mag = Math.max(0.14, Math.min(0.55, Math.abs(rawDy) / 260));
+  const dy = rawDy > 0 ? -mag : mag;
+  const vy1 = Math.max(0.12, Math.min(0.88, anchor.vy));
+  const vy2 = Math.max(0.05, Math.min(0.95, vy1 + dy));
+  const p1 = toSensorCoords(anchor.vx, vy1);
+  const p2 = toSensorCoords(anchor.vx, vy2);
+  wheelInFlight = true;
+  void sendInput({ action: 'gesture', points: interpolateSwipe(p1, p2, 4) })
+    .finally(() => {
+      wheelInFlight = false;
+      if (wheelPendingDy) flushWheel();
+    });
+}
+canvasEl.addEventListener('wheel', (ev) => {
+  ev.preventDefault();
+  if (!current || !current.active || current.osFamily === 'tvos') return;
+  const pt = normCoords(ev);
+  if (!pt) return;
+  wheelPendingDy += ev.deltaY;
+  wheelAnchor = pt;
+  if (!wheelInFlight && !wheelTimer) {
+    wheelTimer = setTimeout(flushWheel, 35);
+  }
+}, { passive: false });
+
+const BUTTON_LABELS = {
+  home: 'Home',
+  app_switcher: 'App Switcher',
+  lock: 'Lock',
+  siri: 'Siri',
+  back: 'Back',
+  recents: 'Recents',
+  power: 'Power',
+  volume_up: 'Volume Up',
+  volume_down: 'Volume Down',
+  menu: 'Back',
+  select: 'Select',
+  up: 'Up',
+  down: 'Down',
+  left: 'Left',
+  right: 'Right',
+  play_pause: 'Play / Pause'
+};
+
+for (const btn of document.querySelectorAll('[data-btn]')) {
+  btn.addEventListener('click', () => {
+    morePopEl.classList.remove('show');
+    const name = btn.getAttribute('data-btn');
+    toast(BUTTON_LABELS[name] || name);
+    void sendInput({ action: 'button', name });
+  });
+}
+
+for (const btn of document.querySelectorAll('[data-action="rotate"]')) {
+  btn.addEventListener('click', async () => {
+    const duoInner = Boolean(current && current.isFoldable && lastDuoInner);
+    // On iPhone Duo inner display, `portrait` is Inner Landscape (951x669) and `landscape_right`
+    // is Inner Portrait (669x951) with 0° upright raw frames and 1:1 touch coordinates.
+    const next = orientation === 'portrait'
+      ? (duoInner ? 'landscape_right' : 'landscape_left')
+      : 'portrait';
+    const label = duoInner
+      ? (next === 'portrait' ? 'Landscape' : 'Portrait')
+      : (next === 'portrait' ? 'Portrait' : 'Landscape');
+    toast(label);
+    const ok = await sendInput({ action: 'rotate', orientation: next });
+    if (ok) {
+      orientation = next;
+      updateRotateButtons();
+      if (lastFrameData) {
+        void drawBase64Frame(lastFrameData.b64, lastFrameData.mime, lastFrameData.duoInner);
+      }
+    }
+  });
+}
+
+for (const btn of duoPoseBtns) {
+  btn.addEventListener('click', async () => {
+    const angle = Number(btn.getAttribute('data-pose'));
+    updateHingeUI(angle);
+    toast(angle <= 15 ? 'Closed (0°)' : angle >= 165 ? 'Open (180°)' : 'Partially Open (' + angle + '°)');
+    await sendInput({ action: 'fold', angle });
+  });
+}
+
+let hingeDebounce = null;
+hingeSliderEl.addEventListener('input', () => {
+  const angle = Number(hingeSliderEl.value);
+  updateHingeUI(angle);
+  clearTimeout(hingeDebounce);
+  hingeDebounce = setTimeout(() => {
+    void sendInput({ action: 'fold', angle });
+  }, 140);
+});
+hingeSliderEl.addEventListener('change', () => {
+  clearTimeout(hingeDebounce);
+  const angle = Number(hingeSliderEl.value);
+  updateHingeUI(angle);
+  toast('Hinge ' + angle + '°');
+  void sendInput({ action: 'fold', angle });
+});
+
+async function captureScreenshot() {
+  if (!canvasEl.width || !canvasEl.height) return;
+  flashEl.classList.add('go');
+  requestAnimationFrame(() => flashEl.classList.remove('go'));
+  try {
+    const dataUrl = canvasEl.toDataURL('image/png');
+    const b64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+    const slug = ((current && current.deviceName) || 'device').replace(/[^a-zA-Z0-9_-]+/g, '-');
+    const name = slug + '-' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + '.png';
+    if (window.orca.files && window.orca.files.saveAs) {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const res = await window.orca.files.saveAs({
+        suggestedName: name,
+        mimeType: 'image/png',
+        data: bytes
+      });
+      if (res && res.status === 'saved') toast('Saved screenshot');
+    } else {
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = name;
+      a.click();
+      toast('Saved screenshot');
+    }
+  } catch (e) {
+    toast((e && e.message) || 'Screenshot failed');
+  }
+}
+for (const btn of document.querySelectorAll('[data-action="screenshot"]')) {
+  btn.addEventListener('click', () => void captureScreenshot());
+}
+
+btnQuality.addEventListener('click', async () => {
+  const order = ['auto', 'fast', 'hd', 'full'];
+  const next = order[(order.indexOf(quality) + 1) % order.length];
+  const prev = quality;
+  quality = next;
+  updateQualityButton();
+  const desc = {
+    auto: 'Auto Retina (720p motion + Full static)',
+    fast: 'Fast · Low Bandwidth (560p)',
+    hd: '1080p HD',
+    full: 'Full Native Retina'
+  }[next];
+  toast(desc);
+  const ok = await sendInput({ action: 'quality', preset: next });
+  if (!ok) {
+    quality = prev;
+    updateQualityButton();
+  }
+});
+
+btnAppearance.addEventListener('click', async () => {
+  const next = appearance === 'dark' ? 'light' : 'dark';
+  toast(next === 'dark' ? 'Dark Appearance' : 'Light Appearance');
+  const ok = await sendInput({ action: 'appearance', style: next });
+  if (ok) {
+    appearance = next;
+    updateAppearanceButton();
+  }
+});
+
+btnMore.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  const show = !morePopEl.classList.contains('show');
+  morePopEl.classList.toggle('show', show);
+  btnMore.classList.toggle('active', show);
+});
+document.addEventListener('click', (ev) => {
+  if (!morePopEl.contains(ev.target) && ev.target !== btnMore) {
+    morePopEl.classList.remove('show');
+    btnMore.classList.remove('active');
+  }
+});
+
+for (const btn of document.querySelectorAll('[data-action="keyboard"]')) {
+  btn.addEventListener('click', () => {
+    const show = !kbdPopEl.classList.contains('show');
+    kbdPopEl.classList.toggle('show', show);
+    btn.classList.toggle('active', show);
+    if (show) typeInputEl.focus();
+  });
+}
+
+kbdPopEl.addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const text = typeInputEl.value;
+  if (!text) return;
+  typeInputEl.value = '';
+  toast('Sent text');
+  void sendInput({ action: 'type', text });
+});
+typeInputEl.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') {
+    kbdPopEl.classList.remove('show');
+    for (const k of document.querySelectorAll('[data-action="keyboard"]')) k.classList.remove('active');
+  }
+});
+
+window.addEventListener('keydown', (ev) => {
+  if (!current || !current.active || current.osFamily !== 'tvos') return;
+  if (document.activeElement === typeInputEl) return;
+  const map = {
+    ArrowUp: 'up',
+    ArrowDown: 'down',
+    ArrowLeft: 'left',
+    ArrowRight: 'right',
+    Enter: 'select',
+    Escape: 'menu',
+    ' ': 'play_pause'
+  };
+  const btn = map[ev.key];
+  if (!btn) return;
+  ev.preventDefault();
+  toast(BUTTON_LABELS[btn] || btn);
+  void sendInput({ action: 'button', name: btn });
+});
+
+document.getElementById('btn-connect').addEventListener('click', () => void refreshState(true));
+document.getElementById('btn-refresh').addEventListener('click', () => {
+  toast('Reconnecting…');
+  void refreshState(true);
+});
+btnPop.addEventListener('click', () => {
+  if (current && current.previewUrl && window.orca.shell) {
+    void window.orca.shell.openExternal(current.previewUrl);
+  }
+});
+document.getElementById('btn-unblock').addEventListener('click', () => {
+  toast('Unlocking touch input…');
+  void sendInput({ action: 'unblock' });
+});
+
+window.orca.plugin.on('preview.chunk', handlePushedChunk);
+
+window.orca.plugin.on('preview.changed', (s) => {
+  const sameStream = Boolean(
+    s && s.active && streamKey &&
+    streamKey === ((s.deviceName || '') + '|' + (s.platform || '') + '|' + (s.osFamily || '') + '|' + (s.previewUrl || ''))
+  );
+  applyState(s);
+  void syncSubscription(Boolean(s && s.active), !hasFrame || !sameStream);
+});
+
+window.orca.on('theme', ({ colorScheme }) => {
+  document.documentElement.classList.toggle('light', colorScheme === 'light');
+  document.documentElement.classList.toggle('dark', colorScheme !== 'light');
+});
+
+void refreshState(false).then(() => {
+  if (!current || !current.active) void refreshState(true);
+});
+</script>
+</body>
+</html>

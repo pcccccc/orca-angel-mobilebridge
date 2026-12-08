@@ -1,0 +1,1002 @@
+// HTTP JSON-RPC Bridge Server: when enabled on a remote Mac/Linux Orca host (such as 192.0.2.10),
+// lets a local Orca Desktop's Angel MobileBridge discover projects/devices, run builds natively,
+// and view + control live remote simulators/emulators in an interactive preview stream.
+import { spawn } from 'node:child_process'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse
+} from 'node:http'
+import { homedir, hostname } from 'node:os'
+import { join, resolve } from 'node:path'
+import { exec } from '../exec'
+import { resolveOrcaBinary, worktreeSelector } from '../orca-cli'
+import {
+  findProjects,
+  listConfigurations,
+  listDevices,
+  listTargets,
+  startRun,
+  summarizeCrashFile
+} from '../platforms'
+import { sdkDir } from '../platforms/android'
+import { createSimulator } from '../platforms/ios'
+import { extractBuildErrors, formatLiveLog, logTail } from '../platforms/ios-parse'
+import { followCommand, isAlive, readFileTail, stopProcessGroup, workDir } from '../platforms/runner'
+import { isActive, type AppleOsFamily, type Device, type Platform, type RunPhase } from '../types'
+import { AdaptiveStreamController, JpegScaler, readJpegSize, type PreviewQuality } from './jpeg-scaler'
+import { renderPreviewHtml } from './preview-page'
+import type {
+  RemotePreviewOrientation,
+  RemotePreviewRequest,
+  RemoteRunPollResult,
+  RemoteRunStartRequest,
+  RemoteRunStartResult
+} from './types'
+
+export type BridgeServerConfig = {
+  bind: string
+  port: number
+  token: string
+  log?: (message: string) => void
+}
+
+export type BridgeServerHandle = {
+  readonly bind: string
+  readonly port: number
+  readonly address: string
+  close(): Promise<void>
+}
+
+type PreviewSession = {
+  ticket: string
+  udid: string
+  workspaceId: string
+  name: string
+  platform: Platform
+  osFamily?: AppleOsFamily
+  streamUrl?: string
+  createdAt: number
+}
+
+const MAX_BODY_BYTES = 1024 * 1024 // 1 MiB
+const DEFAULT_MAX_LOG_BYTES = 512 * 1024
+const PREVIEW_TTL_MS = 12 * 60 * 60 * 1000 // 12 hours
+
+function isLoopback(bind: string): boolean {
+  return bind === '127.0.0.1' || bind === 'localhost' || bind === '::1'
+}
+
+function tokenMatches(expected: string, header: string | undefined): boolean {
+  if (!expected || !header) return false
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim())
+  if (!match) return false
+  const a = Buffer.from(expected, 'utf8')
+  const b = Buffer.from(match[1]!, 'utf8')
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  const payload = JSON.stringify(body)
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(payload)
+  })
+  res.end(payload)
+}
+
+async function readBody(req: IncomingMessage): Promise<string> {
+  return new Promise((resolveBody, reject) => {
+    const chunks: Buffer[] = []
+    let size = 0
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length
+      if (size > MAX_BODY_BYTES) {
+        reject(Object.assign(new Error('Request body too large'), { status: 413 }))
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => resolveBody(Buffer.concat(chunks).toString('utf8')))
+    req.on('error', reject)
+  })
+}
+
+async function fileFor(workspacePath: string, kind: 'status' | 'build' | 'out'): Promise<string> {
+  const hash = createHash('sha1').update(workspacePath).digest('hex').slice(0, 12)
+  return join(await workDir(), `${kind}-${hash}.${kind === 'status' ? 'txt' : 'log'}`)
+}
+
+async function isAllowedLogPath(filePath: string): Promise<boolean> {
+  const target = await realpath(filePath).catch(() => resolve(filePath))
+  const allowedRoots = [
+    await realpath(await workDir()).catch(() => resolve(join(homedir(), 'tmp'))),
+    resolve(join(homedir(), 'Library/Logs/DiagnosticReports'))
+  ]
+  return allowedRoots.some((root) => target === root || target.startsWith(`${root}/`))
+}
+
+/** Captures raw binary stdout from a short command (used for PNG screenshots). */
+function execBinary(file: string, args: string[], timeoutMs = 10_000): Promise<Buffer> {
+  return new Promise((resolveBin, rejectBin) => {
+    const child = spawn(file, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+    const chunks: Buffer[] = []
+    const errChunks: Buffer[] = []
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      child.kill('SIGKILL')
+      rejectBin(new Error(`${file} timed out`))
+    }, timeoutMs)
+    ;(timer as { unref?: () => void }).unref?.()
+    child.stdout.on('data', (c: Buffer) => chunks.push(c))
+    child.stderr.on('data', (c: Buffer) => errChunks.push(c))
+    child.on('error', (err) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      rejectBin(err)
+    })
+    child.on('close', (code) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (code === 0) resolveBin(Buffer.concat(chunks))
+      else rejectBin(new Error(Buffer.concat(errChunks).toString('utf8').trim() || `${file} exited ${code}`))
+    })
+  })
+}
+
+/** Attaches the simulator/emulator on this host via `orca emulator attach` and returns its local streamUrl. */
+async function attachLocalEmulatorStream(
+  udid: string,
+  workspaceId: string
+): Promise<{ attached: boolean; streamUrl?: string; message?: string }> {
+  if (process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI === '1') {
+    return { attached: true }
+  }
+  const orcaBin = resolveOrcaBinary()
+  try {
+    const { stdout } = await exec(
+      orcaBin,
+      ['emulator', 'attach', udid, '--worktree', worktreeSelector(workspaceId), '--json'],
+      { timeoutMs: 40_000 }
+    )
+    const start = stdout.indexOf('{')
+    if (start >= 0) {
+      const parsed = JSON.parse(stdout.slice(start)) as {
+        ok?: boolean
+        result?: { attached?: boolean; info?: { streamUrl?: string } }
+        error?: { message?: string }
+      }
+      if (parsed.ok !== false) {
+        return {
+          attached: parsed.result?.attached ?? true,
+          streamUrl: parsed.result?.info?.streamUrl
+        }
+      }
+      return { attached: false, message: parsed.error?.message }
+    }
+    return { attached: true }
+  } catch (e) {
+    // Check if an existing helper session is already streaming for this UDID.
+    try {
+      const { stdout } = await exec(orcaBin, ['emulator', 'list', '--worktree', 'all', '--json'], { timeoutMs: 8_000 })
+      const start = stdout.indexOf('{')
+      if (start >= 0) {
+        const parsed = JSON.parse(stdout.slice(start)) as {
+          result?: { sessions?: { deviceUdid?: string; streamUrl?: string }[] }
+        }
+        const hit = parsed.result?.sessions?.find((s) => s.deviceUdid === udid && s.streamUrl)
+        if (hit?.streamUrl) return { attached: true, streamUrl: hit.streamUrl }
+      }
+    } catch {
+      // Ignore fallback lookup failure.
+    }
+    return { attached: false, message: (e as Error).message }
+  }
+}
+
+async function resolveAndroidSerial(udidOrAvd: string): Promise<string> {
+  const adb = join(sdkDir(), 'platform-tools/adb')
+  if (udidOrAvd.startsWith('emulator-') || udidOrAvd.includes(':') || !udidOrAvd.includes('_')) {
+    return udidOrAvd
+  }
+  try {
+    const { stdout } = await exec(adb, ['devices'], { timeoutMs: 5_000 })
+    for (const line of stdout.split('\n')) {
+      const m = /^(emulator-\d+)\s+device/.exec(line.trim())
+      if (!m) continue
+      const { stdout: avdOut } = await exec(adb, ['-s', m[1]!, 'emu', 'avd', 'name'], { timeoutMs: 3_000 }).catch(
+        () => ({ stdout: '' })
+      )
+      if (avdOut.trim().split('\n')[0]?.trim() === udidOrAvd) return m[1]!
+    }
+  } catch {
+    // Fall through to raw id.
+  }
+  return udidOrAvd
+}
+
+async function captureFramePng(session: PreviewSession): Promise<Buffer> {
+  if (session.platform === 'android') {
+    const adb = join(sdkDir(), 'platform-tools/adb')
+    const serial = await resolveAndroidSerial(session.udid)
+    return execBinary(adb, ['-s', serial, 'exec-out', 'screencap', '-p'], 10_000)
+  }
+  const tmpFile = join(await workDir(), `frame-${randomBytes(6).toString('hex')}.png`)
+  try {
+    try {
+      await exec('xcrun', ['simctl', 'io', session.udid, 'screenshot', '--type=png', tmpFile], { timeoutMs: 10_000 })
+    } catch (e) {
+      // Foldable simulators (iPhone Duo) have two displays and require `--display=<id>`.
+      // Try all reported displays and pick the largest PNG (inactive displays render solid black).
+      const err = e as Error & { stderr?: string; stdout?: string }
+      const msg = `${err.stderr ?? ''}\n${err.stdout ?? ''}\n${err.message ?? ''}`
+      const displays = [...new Set([...msg.matchAll(/--display=(\S+)/g)].map((m) => m[1]!).filter(Boolean))]
+      if (!displays.length) throw e
+      let best: Buffer | null = null
+      for (const id of displays) {
+        try {
+          await exec(
+            'xcrun',
+            ['simctl', 'io', session.udid, 'screenshot', `--display=${id}`, '--type=png', tmpFile],
+            { timeoutMs: 10_000 }
+          )
+          const data = await readFile(tmpFile)
+          if (!best || data.length > best.length) best = data
+        } catch {
+          // Try next display.
+        }
+      }
+      if (!best) throw e
+      return best
+    }
+    return await readFile(tmpFile)
+  } finally {
+    await rm(tmpFile, { force: true }).catch(() => undefined)
+  }
+}
+
+const ALLOWED_BUTTONS = new Set([
+  // iOS / iPhone Duo
+  'home',
+  'side_button',
+  'app_switcher',
+  'swipe_home',
+  'lock',
+  'siri',
+  // Android
+  'back',
+  'recents',
+  'power',
+  'volume_up',
+  'volume_down',
+  // Apple TV (Siri Remote)
+  'menu',
+  'select',
+  'up',
+  'down',
+  'left',
+  'right',
+  'play_pause',
+  'tv'
+])
+const ALLOWED_ORIENTATIONS = new Set(['portrait', 'landscape_left', 'landscape_right', 'portrait_upside_down'])
+const ALLOWED_APPEARANCES = new Set(['light', 'dark'])
+
+async function runOrcaEmulatorCmd(orcaBin: string, args: string[], timeoutMs = 10_000): Promise<void> {
+  try {
+    await exec(orcaBin, args, { timeoutMs })
+  } catch (e) {
+    const err = e as Error & { stdout?: string; stderr?: string }
+    const raw = err.stdout || err.message || ''
+    const start = raw.indexOf('{')
+    if (start >= 0) {
+      try {
+        const parsed = JSON.parse(raw.slice(start)) as { error?: { code?: string; message?: string } }
+        if (parsed.error?.message) {
+          const status = parsed.error.code === 'emulator_input_blocked' ? 409 : 500
+          throw Object.assign(new Error(parsed.error.message), { status, code: parsed.error.code })
+        }
+      } catch (inner) {
+        if ((inner as { status?: number }).status) throw inner
+      }
+    }
+    throw e
+  }
+}
+
+async function unblockIosSimulatorInput(session: PreviewSession): Promise<void> {
+  if (process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI === '1') return
+  if (session.platform === 'android') return
+  await exec('xcrun', ['simctl', 'spawn', session.udid, 'notifyutil', '-s', 'com.apple.coredevice.dtuhidd.active', '0'], {
+    timeoutMs: 10_000
+  })
+  await exec('xcrun', ['simctl', 'spawn', session.udid, 'launchctl', 'kickstart', '-k', 'system/com.apple.backboardd'], {
+    timeoutMs: 10_000
+  })
+  const orcaBin = resolveOrcaBinary()
+  await exec(
+    orcaBin,
+    ['emulator', 'kill', '--device', session.udid, '--worktree', worktreeSelector(session.workspaceId), '--json'],
+    { timeoutMs: 10_000 }
+  ).catch(() => undefined)
+  const reattached = await attachLocalEmulatorStream(session.udid, session.workspaceId)
+  if (reattached.streamUrl) session.streamUrl = reattached.streamUrl
+}
+
+async function dispatchPreviewInput(session: PreviewSession, body: Record<string, unknown>): Promise<void> {
+  const orcaBin = resolveOrcaBinary()
+  const scope = ['--device', session.udid, '--worktree', worktreeSelector(session.workspaceId), '--json']
+  const runOrca = (args: string[]) =>
+    process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI === '1'
+      ? Promise.resolve()
+      : runOrcaEmulatorCmd(orcaBin, args, 10_000)
+  const action = String(body.action ?? '')
+  if (action === 'unblock') {
+    await unblockIosSimulatorInput(session)
+    return
+  }
+  if (action === 'tap') {
+    const x = Math.max(0, Math.min(1, Number(body.x)))
+    const y = Math.max(0, Math.min(1, Number(body.y)))
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw Object.assign(new Error('Invalid tap coords'), { status: 400 })
+    await runOrca(['emulator', 'tap', String(x), String(y), ...scope])
+    return
+  }
+  if (action === 'gesture') {
+    const rawPts = Array.isArray(body.points) ? body.points : []
+    const coords = rawPts
+      .slice(0, 64)
+      .map((p) => {
+        const obj = p as Record<string, unknown>
+        return {
+          x: Math.max(0, Math.min(1, Number(obj.x))),
+          y: Math.max(0, Math.min(1, Number(obj.y)))
+        }
+      })
+      .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
+    // Drop consecutive identical endpoints while keeping at least start + end.
+    const deduped = coords.filter((p, i) => {
+      if (i === 0 || i === coords.length - 1) return true
+      const prev = coords[i - 1]!
+      return p.x !== prev.x || p.y !== prev.y
+    })
+    if (deduped.length < 2) throw Object.assign(new Error('Gesture requires at least 2 points'), { status: 400 })
+    // `orca emulator gesture` requires each touch point to carry `type: "begin" | "move" | "end"`.
+    const pts = deduped.map((p, i) => ({
+      type: i === 0 ? 'begin' : i === deduped.length - 1 ? 'end' : 'move',
+      x: p.x,
+      y: p.y
+    }))
+    await runOrca(['emulator', 'gesture', JSON.stringify(pts), ...scope])
+    return
+  }
+  if (action === 'type') {
+    const text = String(body.text ?? '')
+    if (!text) return
+    await runOrca(['emulator', 'type', text, ...scope])
+    return
+  }
+  if (action === 'button') {
+    const name = String(body.name ?? '')
+    if (!ALLOWED_BUTTONS.has(name)) throw Object.assign(new Error(`Unsupported button: ${name}`), { status: 400 })
+    await runOrca(['emulator', 'button', name, ...scope])
+    return
+  }
+  if (action === 'rotate') {
+    const orientation = String(body.orientation ?? '')
+    if (!ALLOWED_ORIENTATIONS.has(orientation)) throw Object.assign(new Error(`Unsupported orientation: ${orientation}`), { status: 400 })
+    await runOrca(['emulator', 'rotate', orientation, ...scope])
+    return
+  }
+  if (action === 'fold') {
+    const rawAngle = Number(body.angle)
+    if (!Number.isFinite(rawAngle)) throw Object.assign(new Error('Invalid fold angle'), { status: 400 })
+    const deg = Math.round(Math.max(0, Math.min(180, rawAngle)))
+    await runOrca(['emulator', 'exec', '--command', `fold ${deg}`, ...scope])
+    return
+  }
+  if (action === 'appearance') {
+    const style = String(body.style ?? '')
+    if (!ALLOWED_APPEARANCES.has(style)) throw Object.assign(new Error(`Unsupported appearance: ${style}`), { status: 400 })
+    if (process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI === '1') return
+    if (session.platform === 'android') {
+      await runOrca(['emulator', 'exec', '--command', `cmd uimode night ${style === 'dark' ? 'yes' : 'no'}`, ...scope])
+    } else {
+      await exec('xcrun', ['simctl', 'ui', session.udid, 'appearance', style], { timeoutMs: 8_000 })
+    }
+    return
+  }
+  throw Object.assign(new Error(`Unknown input action: ${action}`), { status: 400 })
+}
+
+/** Reads PNG width/height from its 24-byte IHDR header without decoding pixels. */
+function readPngSize(buf: Buffer): { width: number; height: number } | null {
+  if (buf.length < 24 || buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47) return null
+  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) }
+}
+
+/** Detects the live orientation of an iOS simulator so the preview canvas stays synced with its
+ *  raw MJPEG stream even across plugin restarts, relaunches, or external rotations. */
+async function detectIosSimulatorOrientation(
+  session: PreviewSession,
+  cached: RemotePreviewOrientation | undefined
+): Promise<RemotePreviewOrientation | undefined> {
+  if (process.platform !== 'darwin' || session.platform !== 'ios' || session.osFamily === 'tvos') {
+    return cached
+  }
+  if (process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI === '1') return cached
+  let dim: { width: number; height: number } | null = null
+  try {
+    dim = readPngSize(await captureFramePng(session))
+  } catch {
+    return cached
+  }
+  if (!dim) return cached
+
+  const isFoldable = /\bduo\b|\bfold\b/i.test(session.name)
+  const isDuoInner = isFoldable && Math.max(dim.width, dim.height) >= 2400
+  if (isDuoInner) {
+    // iPhone Duo inner display: simctl PNG is 2853x2007 in `portrait` (Inner Landscape)
+    // and 2007x2853 in `landscape_left` (180° raw) or `landscape_right` (0° raw).
+    if (dim.width > dim.height) return 'portrait'
+    if (cached === 'landscape_left' || cached === 'landscape_right') return cached
+    // Inner Portrait with unknown polarity after a cold start: normalize to `landscape_right`
+    // (same 669x951 Inner Portrait layout, guaranteed 0° upright raw MJPEG).
+    const orcaBin = resolveOrcaBinary()
+    await runOrcaEmulatorCmd(
+      orcaBin,
+      ['emulator', 'rotate', 'landscape_right', '--device', session.udid, '--worktree', worktreeSelector(session.workspaceId), '--json'],
+      8_000
+    ).catch(() => undefined)
+    return 'landscape_right'
+  }
+
+  if (dim.height >= dim.width) return 'portrait'
+  if (cached === 'landscape_left' || cached === 'landscape_right') return cached
+  return 'landscape_left'
+}
+
+/** Starts the authenticated HTTP JSON-RPC Bridge Server on this host. */
+export async function startBridgeServer(config: BridgeServerConfig): Promise<BridgeServerHandle> {
+  const bind = config.bind.trim() || '0.0.0.0'
+  if (!config.token && !isLoopback(bind)) {
+    throw new Error('Bridge Server requires a non-empty token when listening on a non-loopback address')
+  }
+
+  const previewSessions = new Map<string, PreviewSession>()
+  const orientationByUdid = new Map<string, RemotePreviewOrientation>()
+  const activeUpstreams = new Set<{ destroy(): void }>()
+  const activeScalers = new Set<JpegScaler>()
+  // Pre-compile the native macOS ImageIO scaler once in the background so streams start hot.
+  const warmupScaler = new JpegScaler()
+  warmupScaler.warmup()
+  warmupScaler.close()
+
+  function pruneSessions(): void {
+    const cutoff = Date.now() - PREVIEW_TTL_MS
+    for (const [ticket, s] of previewSessions) {
+      if (s.createdAt < cutoff) previewSessions.delete(ticket)
+    }
+  }
+
+  function findOrCreateSession(
+    req: RemotePreviewRequest,
+    streamUrl: string | undefined
+  ): PreviewSession {
+    pruneSessions()
+    for (const existing of previewSessions.values()) {
+      if (existing.udid === req.udid && existing.workspaceId === req.workspaceId) {
+        existing.createdAt = Date.now()
+        if (req.name) existing.name = req.name
+        if (streamUrl) existing.streamUrl = streamUrl
+        return existing
+      }
+    }
+    const ticket = randomBytes(24).toString('base64url')
+    const session: PreviewSession = {
+      ticket,
+      udid: req.udid,
+      workspaceId: req.workspaceId,
+      name: req.name || req.udid,
+      platform: req.platform,
+      ...(req.osFamily ? { osFamily: req.osFamily } : {}),
+      ...(streamUrl ? { streamUrl } : {}),
+      createdAt: Date.now()
+    }
+    previewSessions.set(ticket, session)
+    return session
+  }
+
+  async function dispatch(method: string, params: Record<string, unknown>): Promise<unknown> {
+    switch (method) {
+      case 'projects.find': {
+        const root = String(params.root ?? '')
+        if (!root) throw Object.assign(new Error('root is required'), { status: 400 })
+        return { projects: await findProjects(root) }
+      }
+      case 'targets.list': {
+        const platform = params.platform as Platform
+        const project = String(params.project ?? '')
+        if (!project) throw Object.assign(new Error('project is required'), { status: 400 })
+        return listTargets(platform, project)
+      }
+      case 'configurations.list': {
+        const platform = params.platform as Platform
+        const project = String(params.project ?? '')
+        const target = typeof params.target === 'string' ? params.target : undefined
+        return { configurations: await listConfigurations(platform, project, target) }
+      }
+      case 'devices.list': {
+        return listDevices()
+      }
+      case 'simulator.create': {
+        const name = String(params.name ?? '')
+        const base = params.base as Device
+        if (!name || !base) throw Object.assign(new Error('name and base are required'), { status: 400 })
+        return { udid: await createSimulator(name, base) }
+      }
+      case 'run.start': {
+        const req = params as unknown as RemoteRunStartRequest
+        const statusFile = await fileFor(req.workspacePath, 'status')
+        const logFile = await fileFor(req.workspacePath, 'build')
+        const outFile = await fileFor(req.workspacePath, 'out')
+        await writeFile(statusFile, 'preparing\n', 'utf8')
+        const pid = await startRun(
+          {
+            platform: req.platform,
+            config: req.config,
+            statusFile,
+            logFile,
+            openEmulator: req.openEmulator ?? true,
+            worktreeId: req.workspaceId
+          },
+          outFile
+        )
+        const follow = await followCommand(outFile, pid)
+        const result: RemoteRunStartResult = { pid, statusFile, logFile, outFile, followCommand: follow }
+        return result
+      }
+      case 'run.poll': {
+        const pid = typeof params.pid === 'number' ? params.pid : undefined
+        const statusFile = String(params.statusFile ?? '')
+        const logPath = typeof params.logPath === 'string' ? params.logPath : undefined
+        const outPath = typeof params.outPath === 'string' ? params.outPath : undefined
+        const lastRaw = typeof params.lastRaw === 'string' ? params.lastRaw : ''
+        const includeLog = Boolean(params.includeLog)
+        const rawStatus = statusFile ? (await readFile(statusFile, 'utf8').catch(() => '')).trim() : ''
+        const alive = pid ? isAlive(pid) : false
+        const result: RemoteRunPollResult = { alive, rawStatus }
+        const currentPhase = rawStatus.split(':')[0] as RunPhase
+        if ((includeLog || isActive(currentPhase)) && (outPath || logPath)) {
+          let rawTail = ''
+          if (outPath && (await isAllowedLogPath(outPath))) {
+            rawTail = await readFileTail(outPath, 24_576).catch(() => '')
+          }
+          if (!rawTail && logPath && (await isAllowedLogPath(logPath))) {
+            rawTail = await readFileTail(logPath, 24_576).catch(() => '')
+          }
+          const formatted = formatLiveLog(rawTail)
+          if (formatted) result.liveLog = formatted
+        }
+        if (rawStatus && rawStatus !== lastRaw) {
+          const [word, ...rest] = rawStatus.split(':')
+          const phase = word as RunPhase
+          const detail = rest.join(':') || undefined
+          if (phase === 'failed' && logPath) {
+            const log = await readFile(logPath, 'utf8').catch(() => '')
+            if (log) {
+              result.errors = extractBuildErrors(log)
+              result.logTail = logTail(log)
+            }
+          } else if (phase === 'crashed' && detail) {
+            result.crashPath = detail
+            const text = await readFile(detail, 'utf8').catch(() => '')
+            if (text) {
+              try {
+                const { title, summary } = summarizeCrashFile(detail, text)
+                result.crashTitle = title
+                result.crashSummary = summary.slice(0, 12_000)
+              } catch {
+                // Keep crashPath even if report format is unrecognized.
+              }
+            }
+          }
+        }
+        return result
+      }
+      case 'run.stop': {
+        const pid = Number(params.pid)
+        if (Number.isFinite(pid) && pid > 0) stopProcessGroup(pid)
+        return { stopped: true }
+      }
+      case 'log.read': {
+        const filePath = String(params.path ?? '')
+        const maxBytes = Math.min(Number(params.maxBytes) || DEFAULT_MAX_LOG_BYTES, 2 * 1024 * 1024)
+        if (!filePath || !(await isAllowedLogPath(filePath))) {
+          throw Object.assign(new Error('Path is outside Angel MobileBridge logs'), { status: 403 })
+        }
+        const content = await readFile(filePath, 'utf8')
+        return { content: content.length > maxBytes ? content.slice(-maxBytes) : content }
+      }
+      case 'preview.prepare': {
+        const req = params as unknown as RemotePreviewRequest
+        if (!req.udid || !req.workspaceId) {
+          throw Object.assign(new Error('udid and workspaceId are required'), { status: 400 })
+        }
+        const attached = await attachLocalEmulatorStream(req.udid, req.workspaceId)
+        const session = findOrCreateSession(req, attached.streamUrl)
+        const orientation = await detectIosSimulatorOrientation(session, orientationByUdid.get(session.udid))
+        if (orientation) orientationByUdid.set(session.udid, orientation)
+        return {
+          attached: attached.attached || Boolean(session.streamUrl),
+          ticket: session.ticket,
+          previewPath: `/preview/${session.ticket}`,
+          hasMjpeg: Boolean(session.streamUrl),
+          ...(orientation ? { orientation } : {}),
+          ...(attached.message && !session.streamUrl ? { message: attached.message } : {})
+        }
+      }
+      default:
+        throw Object.assign(new Error(`Unknown bridge method: ${method}`), { status: 404 })
+    }
+  }
+
+  function parseStreamQuality(raw: string | null): PreviewQuality {
+    if (raw === 'fast' || raw === 'hd' || raw === 'full') return raw
+    return 'auto'
+  }
+
+  function proxyMjpegStream(
+    session: PreviewSession,
+    res: ServerResponse,
+    quality: PreviewQuality = 'auto',
+    allowReattach = true
+  ): void {
+    const tryReattachOrFail = (status: number, error: string) => {
+      if (!allowReattach || res.headersSent || res.destroyed) {
+        if (!res.headersSent) sendJson(res, status, { ok: false, error })
+        else res.end()
+        return
+      }
+      void attachLocalEmulatorStream(session.udid, session.workspaceId)
+        .then((reattached) => {
+          if (res.destroyed) return
+          if (reattached.streamUrl) {
+            session.streamUrl = reattached.streamUrl
+            proxyMjpegStream(session, res, quality, false)
+            return
+          }
+          if (!res.headersSent) sendJson(res, status, { ok: false, error })
+        })
+        .catch(() => {
+          if (!res.headersSent && !res.destroyed) sendJson(res, status, { ok: false, error })
+        })
+    }
+
+    if (!session.streamUrl) {
+      tryReattachOrFail(503, 'MJPEG stream not attached')
+      return
+    }
+
+    const SOI = Buffer.from([0xff, 0xd8])
+    const EOI = Buffer.from([0xff, 0xd9])
+    const isFoldable = session.platform === 'ios' && /\bduo\b|\bfold\b/i.test(session.name)
+    const scaler = new JpegScaler()
+    scaler.setQuality(quality)
+    activeScalers.add(scaler)
+    const adaptive = quality === 'auto' ? new AdaptiveStreamController() : null
+    const minIntervalMs = () => (adaptive ? adaptive.spec().minIntervalMs : quality === 'full' ? 0 : 50)
+
+    let buf: Buffer = Buffer.alloc(0)
+    let lastRaw: Buffer | null = null
+    let pendingRaw: Buffer | null = null
+    let draining = false
+    let drainStartedAt = 0
+    let lastEmitAt = 0
+    let paceTimer: ReturnType<typeof setTimeout> | undefined
+    let sharpenTimer: ReturnType<typeof setTimeout> | undefined
+    let closed = false
+
+    const syncAdaptiveTier = (): void => {
+      if (!adaptive) return
+      scaler.setScalePreset(adaptive.spec().scalePreset)
+    }
+
+    const writePart = (jpeg: Buffer, scaled: boolean, duoInner: boolean): void => {
+      if (closed || res.destroyed || !res.headersSent) return
+      const hdr =
+        `--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.length}\r\n` +
+        (scaled ? 'X-Scaled: 1\r\n' : '') +
+        (adaptive ? `X-Adaptive-Tier: ${adaptive.spec().tier}\r\n` : '') +
+        (isFoldable ? `X-Duo-Inner: ${duoInner ? 1 : 0}\r\n` : '') +
+        '\r\n'
+      const ok1 = res.write(hdr)
+      const ok2 = res.write(jpeg)
+      const ok3 = res.write('\r\n')
+      const now = Date.now()
+      lastEmitAt = now
+      if (!ok1 || !ok2 || !ok3) {
+        draining = true
+        drainStartedAt = now
+      } else if (adaptive && adaptive.noteCleanFrame(now)) {
+        syncAdaptiveTier()
+      }
+    }
+
+    const emitFrame = (raw: Buffer): void => {
+      if (closed || res.destroyed) return
+      const dim = isFoldable ? readJpegSize(raw) : null
+      const duoInner = Boolean(dim && Math.max(dim.width, dim.height) >= 2400)
+      if (sharpenTimer) {
+        clearTimeout(sharpenTimer)
+        sharpenTimer = undefined
+      }
+      if (quality === 'full' || !scaler.shouldScale(raw)) {
+        writePart(raw, false, duoInner)
+        return
+      }
+      scaler.submit(raw, (ready) => {
+        if (closed || res.destroyed) return
+        writePart(ready, ready !== raw, duoInner)
+      })
+      if (adaptive && adaptive.spec().allowRawSharpen) {
+        sharpenTimer = setTimeout(() => {
+          sharpenTimer = undefined
+          if (!closed && !res.destroyed && !draining && lastRaw === raw && adaptive.spec().allowRawSharpen) {
+            writePart(raw, false, duoInner)
+          }
+        }, 320)
+        ;(sharpenTimer as { unref?: () => void }).unref?.()
+      }
+    }
+
+    const pumpPending = (): void => {
+      if (closed || res.destroyed || !pendingRaw) return
+      if (draining) {
+        // Another frame arrived while the socket is still backpressured: note congestion for adaptive scaling.
+        if (adaptive && adaptive.noteCongestion(Date.now() - drainStartedAt)) {
+          syncAdaptiveTier()
+        }
+        return
+      }
+      const gap = minIntervalMs()
+      const wait = gap > 0 ? gap - (Date.now() - lastEmitAt) : 0
+      if (wait > 0) {
+        if (!paceTimer) {
+          paceTimer = setTimeout(() => {
+            paceTimer = undefined
+            pumpPending()
+          }, wait)
+          ;(paceTimer as { unref?: () => void }).unref?.()
+        }
+        return
+      }
+      const next = pendingRaw
+      pendingRaw = null
+      emitFrame(next)
+    }
+
+    res.on('drain', () => {
+      const drainMs = drainStartedAt > 0 ? Date.now() - drainStartedAt : 0
+      draining = false
+      drainStartedAt = 0
+      if (adaptive && drainMs >= 80 && adaptive.noteCongestion(drainMs)) {
+        syncAdaptiveTier()
+      }
+      pumpPending()
+    })
+
+    const upstream = httpRequest(session.streamUrl, (upRes) => {
+      if ((upRes.statusCode ?? 500) >= 400) {
+        upRes.resume()
+        cleanup()
+        tryReattachOrFail(502, `Upstream stream returned HTTP ${upRes.statusCode}`)
+        return
+      }
+      res.socket?.setNoDelay(true)
+      res.writeHead(200, {
+        'content-type': 'multipart/x-mixed-replace; boundary=frame',
+        'cache-control': 'no-cache, no-store',
+        'x-accel-buffering': 'no',
+        connection: 'keep-alive'
+      })
+      upRes.on('data', (chunk: Buffer) => {
+        if (closed || res.destroyed) return
+        buf = buf.length ? Buffer.concat([buf, chunk]) : chunk
+        if (buf.length > 8 * 1024 * 1024) buf = buf.subarray(-2 * 1024 * 1024)
+        let latestJpeg: Buffer | null = null
+        while (true) {
+          const start = buf.indexOf(SOI)
+          if (start < 0) {
+            buf = Buffer.alloc(0)
+            break
+          }
+          const end = buf.indexOf(EOI, start + 2)
+          if (end < 0) {
+            if (start > 0) buf = buf.subarray(start)
+            break
+          }
+          latestJpeg = buf.subarray(start, end + 2)
+          buf = buf.subarray(end + 2)
+        }
+        if (!latestJpeg || latestJpeg.length <= 100) return
+        const copy = Buffer.from(latestJpeg)
+        // Drop byte-identical idle frames right on the remote host: 0 network traffic while static.
+        if (lastRaw && lastRaw.length === copy.length && lastRaw.equals(copy)) return
+        lastRaw = copy
+        pendingRaw = copy
+        pumpPending()
+      })
+      upRes.on('end', () => {
+        cleanup()
+        if (!res.destroyed) res.end()
+      })
+    })
+    activeUpstreams.add(upstream)
+    const cleanup = () => {
+      if (closed) return
+      closed = true
+      if (paceTimer) {
+        clearTimeout(paceTimer)
+        paceTimer = undefined
+      }
+      if (sharpenTimer) {
+        clearTimeout(sharpenTimer)
+        sharpenTimer = undefined
+      }
+      activeUpstreams.delete(upstream)
+      activeScalers.delete(scaler)
+      scaler.close()
+      upstream.destroy()
+    }
+    upstream.on('error', () => {
+      cleanup()
+      tryReattachOrFail(502, 'Upstream stream disconnected')
+    })
+    res.on('close', cleanup)
+    upstream.end()
+  }
+
+  async function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
+    const match = /^\/preview\/([A-Za-z0-9_-]+)(?:\/(stream|frame\.png|input))?$/.exec(url.pathname)
+    if (!match) return false
+    const ticket = match[1]!
+    const sub = match[2]
+    pruneSessions()
+    const session = previewSessions.get(ticket)
+    if (!session) {
+      sendJson(res, 404, { ok: false, error: 'Preview session expired or not found' })
+      return true
+    }
+
+    if (!sub && req.method === 'GET') {
+      const html = renderPreviewHtml({
+        ticket: session.ticket,
+        name: session.name,
+        host: hostname().replace(/\.local$/, ''),
+        platform: session.platform,
+        osFamily: session.osFamily,
+        hasMjpeg: Boolean(session.streamUrl)
+      })
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'content-length': Buffer.byteLength(html)
+      })
+      res.end(html)
+      return true
+    }
+
+    if (sub === 'stream' && req.method === 'GET') {
+      proxyMjpegStream(session, res, parseStreamQuality(url.searchParams.get('q')))
+      return true
+    }
+
+    if (sub === 'frame.png' && req.method === 'GET') {
+      const png = await captureFramePng(session)
+      res.writeHead(200, {
+        'content-type': 'image/png',
+        'cache-control': 'no-store',
+        'content-length': png.length
+      })
+      res.end(png)
+      return true
+    }
+
+    if (sub === 'input' && req.method === 'POST') {
+      const text = await readBody(req)
+      const parsed = JSON.parse(text || '{}') as Record<string, unknown>
+      await dispatchPreviewInput(session, parsed)
+      if (parsed.action === 'rotate' && typeof parsed.orientation === 'string') {
+        const o = parsed.orientation
+        if (o === 'portrait' || o === 'landscape_left' || o === 'landscape_right') {
+          orientationByUdid.set(session.udid, o)
+        }
+      }
+      sendJson(res, 200, { ok: true })
+      return true
+    }
+
+    sendJson(res, 405, { ok: false, error: 'Method not allowed' })
+    return true
+  }
+
+  const server: Server = createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      if (url.pathname.startsWith('/preview/')) {
+        const handled = await handlePreviewRoute(req, res, url)
+        if (handled) return
+      }
+      if (config.token && !tokenMatches(config.token, req.headers.authorization)) {
+        sendJson(res, 401, { ok: false, error: 'Invalid or missing bridge token' })
+        return
+      }
+      if (req.method === 'GET' && url.pathname === '/health') {
+        sendJson(res, 200, { ok: true, platform: process.platform, hostname: hostname() })
+        return
+      }
+      if (req.method === 'POST' && url.pathname === '/rpc') {
+        const text = await readBody(req)
+        const parsed = JSON.parse(text || '{}') as { method?: string; params?: Record<string, unknown> }
+        if (!parsed.method || typeof parsed.method !== 'string') {
+          sendJson(res, 400, { ok: false, error: 'Missing method' })
+          return
+        }
+        const result = await dispatch(parsed.method, parsed.params ?? {})
+        sendJson(res, 200, { ok: true, result })
+        return
+      }
+      sendJson(res, 404, { ok: false, error: 'Not found' })
+    } catch (e) {
+      const err = e as Error & { status?: number; code?: string }
+      const status = typeof err.status === 'number' ? err.status : 500
+      if (!res.headersSent) {
+        sendJson(res, status, {
+          ok: false,
+          ...(err.code ? { code: err.code } : {}),
+          error: err.message || 'Internal bridge error'
+        })
+      }
+    }
+  })
+
+  await new Promise<void>((resolveListen, rejectListen) => {
+    server.once('error', rejectListen)
+    server.listen(config.port, bind, () => {
+      server.removeListener('error', rejectListen)
+      resolveListen()
+    })
+  })
+
+  const addr = server.address()
+  const actualPort = typeof addr === 'object' && addr ? addr.port : config.port
+  const address = `http://${bind}:${actualPort}`
+  config.log?.(`bridge server listening on ${address}`)
+
+  return {
+    bind,
+    port: actualPort,
+    address,
+    close(): Promise<void> {
+      for (const up of activeUpstreams) up.destroy()
+      activeUpstreams.clear()
+      for (const sc of activeScalers) sc.close()
+      activeScalers.clear()
+      previewSessions.clear()
+      return new Promise((resolveClose) => {
+        server.closeAllConnections?.()
+        server.close(() => resolveClose())
+      })
+    }
+  }
+}

@@ -1,0 +1,569 @@
+// SSH ControlMaster fallback backend: runs Angel MobileBridge discovery, device listing and build
+// scripts on a remote macOS or Linux host over a multiplexed SSH connection (no visible terminal
+// tabs spawned for polling). Used automatically when the remote Bridge Server isn't reachable and
+// `remote.sshFallback` is enabled.
+import { createHash } from 'node:crypto'
+import { mkdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { exec, shellQuote } from '../exec'
+import { ANDROID_RUN_SCRIPT } from '../platforms/android'
+import { adbTransport, parseAdbDevices, parseIncludedModules, parseVariants } from '../platforms/android-parse'
+import { RUN_SCRIPT as IOS_RUN_SCRIPT, containerFlag } from '../platforms/ios'
+import {
+  extractBuildErrors,
+  formatLiveLog,
+  logTail,
+  parseDevicectlDevices,
+  parseSchemes,
+  parseSimctlDevices,
+  schemeBuildsApp
+} from '../platforms/ios-parse'
+import { summarizeCrashFile } from '../platforms'
+import type { Device, Platform, ProjectRef, RunPhase } from '../types'
+import type { RemoteBackend, RemoteRunPollResult, RemoteRunStartRequest, RemoteRunStartResult } from './types'
+
+const SSH_CONTROL_DIR = join(tmpdir(), 'orca-angel-mobilebridge-ssh')
+
+async function controlPathFor(target: string): Promise<string> {
+  await mkdir(SSH_CONTROL_DIR, { recursive: true, mode: 0o700 })
+  const hash = createHash('sha1').update(target).digest('hex').slice(0, 14)
+  return join(SSH_CONTROL_DIR, `cm-${hash}.sock`)
+}
+
+/** Wraps a bash snippet so it runs with the remote user's login PATH (Homebrew, Xcode, Android SDK). */
+function remoteBashCommand(script: string): string {
+  const b64 = Buffer.from(script, 'utf8').toString('base64')
+  return `sh -c 'SHELL_BIN=/bin/bash; [ -x /bin/zsh ] && SHELL_BIN=/bin/zsh; exec "$SHELL_BIN" -lc "printf %s ${b64} | base64 -d | /bin/bash"'`
+}
+
+export class SshClient implements RemoteBackend {
+  readonly kind = 'ssh' as const
+  readonly label: string
+  private controlPathPromise: Promise<string> | undefined
+
+  constructor(private readonly target: string, label?: string) {
+    this.label = label ?? target
+  }
+
+  private controlPath(): Promise<string> {
+    if (!this.controlPathPromise) this.controlPathPromise = controlPathFor(this.target)
+    return this.controlPathPromise
+  }
+
+  private async sshArgs(): Promise<string[]> {
+    const sock = await this.controlPath()
+    return [
+      '-o', 'BatchMode=yes',
+      '-o', 'ConnectTimeout=5',
+      '-o', 'ServerAliveInterval=15',
+      '-o', 'ServerAliveCountMax=3',
+      '-o', 'ControlMaster=auto',
+      '-o', 'ControlPersist=120',
+      '-o', `ControlPath=${sock}`,
+      this.target
+    ]
+  }
+
+  private async runRemote(script: string, timeoutMs = 30_000): Promise<{ stdout: string; stderr: string }> {
+    const args = await this.sshArgs()
+    return exec('ssh', [...args, remoteBashCommand(script)], { timeoutMs })
+  }
+
+  async probe(): Promise<void> {
+    const { stdout } = await this.runRemote('printf "orca-angel-mobilebridge-ok\\n"', 8_000)
+    if (!stdout.includes('orca-angel-mobilebridge-ok')) {
+      throw new Error(`Unexpected SSH response from ${this.target}`)
+    }
+  }
+
+  async close(): Promise<void> {
+    if (!this.controlPathPromise) return
+    const sock = await this.controlPathPromise
+    await exec('ssh', ['-O', 'exit', '-o', `ControlPath=${sock}`, this.target], { timeoutMs: 3_000 }).catch(
+      () => undefined
+    )
+  }
+
+  async findProjects(root: string): Promise<ProjectRef[]> {
+    const qRoot = shellQuote(root)
+    const script = `
+set -e
+ROOT=${qRoot}
+[ -d "$ROOT" ] || exit 0
+# iOS/tvOS workspaces and projects in conventional folders
+for sub in "" ios iOS iosApp iOSApp tvos tvOS apple app App mobile/ios apps/ios app/ios client/ios; do
+  dir="$ROOT"
+  [ -n "$sub" ] && dir="$ROOT/$sub"
+  [ -d "$dir" ] || continue
+  for entry in "$dir"/*.xcworkspace "$dir"/*.xcodeproj; do
+    [ -d "$entry" ] || continue
+    rel="\${entry#$ROOT/}"
+    case "$entry" in
+      *.xcworkspace) printf 'IOS_WS\\t%s\\t%s\\n' "$entry" "$rel" ;;
+      *.xcodeproj) printf 'IOS_PRJ\\t%s\\t%s\\n' "$entry" "$rel" ;;
+    esac
+  done
+done
+# Gradle builds in conventional folders
+for sub in "" android Android androidApp app App mobile mobile/android apps/android app/android client/android; do
+  dir="$ROOT"
+  [ -n "$sub" ] && dir="$ROOT/$sub"
+  [ -d "$dir" ] || continue
+  settings=""
+  if [ -f "$dir/settings.gradle.kts" ]; then settings="$dir/settings.gradle.kts"
+  elif [ -f "$dir/settings.gradle" ]; then settings="$dir/settings.gradle"
+  fi
+  [ -n "$settings" ] || continue
+  has_app=0
+  for bf in "$dir"/build.gradle "$dir"/build.gradle.kts "$dir"/*/build.gradle "$dir"/*/build.gradle.kts "$dir"/*/*/build.gradle "$dir"/*/*/build.gradle.kts; do
+    [ -f "$bf" ] || continue
+    if grep -Eq 'com\\.android\\.application|alias\\([^)]*android[^)]*application' "$bf" 2>/dev/null; then
+      has_app=1; break
+    fi
+  done
+  [ "$has_app" = 1 ] || continue
+  name=$(sed -nE 's/.*rootProject\\.name[[:space:]]*=[[:space:]]*["'\'']([^"'\'']+)["'\''].*/\\1/p' "$settings" | head -1)
+  rel="."
+  [ -n "$sub" ] && rel="$sub"
+  printf 'ANDROID\\t%s\\t%s\\t%s\\n' "$dir" "$rel" "$name"
+done
+`
+    const { stdout } = await this.runRemote(script, 20_000)
+    const ios: ProjectRef[] = []
+    const android: ProjectRef[] = []
+    const seen = new Set<string>()
+    for (const line of stdout.split('\n')) {
+      if (!line.trim()) continue
+      const [kind, path, label, name] = line.split('\t')
+      if (!path || !label) continue
+      const key = `${kind}:${path.toLowerCase()}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      if (kind === 'IOS_WS' || kind === 'IOS_PRJ') {
+        ios.push({
+          platform: 'ios',
+          kind: kind === 'IOS_WS' ? 'workspace' : 'project',
+          path,
+          label
+        })
+      } else if (kind === 'ANDROID') {
+        android.push({
+          platform: 'android',
+          kind: 'gradle',
+          path,
+          label,
+          ...(name ? { name } : {})
+        })
+      }
+    }
+    const depthOf = (p: ProjectRef) => (p.label === '.' ? 0 : p.label.split('/').length)
+    ios.sort(
+      (a, b) =>
+        depthOf(a) - depthOf(b) ||
+        Number(b.kind === 'workspace') - Number(a.kind === 'workspace') ||
+        a.label.localeCompare(b.label)
+    )
+    android.sort((a, b) => depthOf(a) - depthOf(b) || a.label.localeCompare(b.label))
+    return [...ios, ...android]
+  }
+
+  async listTargets(platform: Platform, project: string): Promise<{ schemes: string[]; appSchemes: string[] }> {
+    if (platform === 'android') {
+      const qProj = shellQuote(project)
+      const script = `
+PROJ=${qProj}
+SETTINGS=""
+[ -f "$PROJ/settings.gradle.kts" ] && SETTINGS="$PROJ/settings.gradle.kts"
+[ -z "$SETTINGS" ] && [ -f "$PROJ/settings.gradle" ] && SETTINGS="$PROJ/settings.gradle"
+printf '===SETTINGS===\\n'
+[ -n "$SETTINGS" ] && cat "$SETTINGS"
+printf '\\n===APP_MODULES===\\n'
+for bf in "$PROJ"/build.gradle "$PROJ"/build.gradle.kts "$PROJ"/*/build.gradle "$PROJ"/*/build.gradle.kts "$PROJ"/*/*/build.gradle "$PROJ"/*/*/build.gradle.kts; do
+  [ -f "$bf" ] || continue
+  if grep -Eq 'com\\.android\\.application|alias\\([^)]*android[^)]*application' "$bf" 2>/dev/null; then
+    dir="\${bf%/build.gradle*}"
+    if [ "$dir" = "$PROJ" ]; then printf ':\\n'
+    else
+      rel="\${dir#$PROJ/}"
+      printf ':%s\\n' "$(printf '%s' "$rel" | tr '/' ':')"
+    fi
+  fi
+done
+`
+      const { stdout } = await this.runRemote(script, 20_000)
+      const [settingsPart = '', appPart = ''] = stdout.split('===APP_MODULES===')
+      const settingsText = settingsPart.replace(/^[\s\S]*?===SETTINGS===\n?/, '')
+      const schemes = parseIncludedModules(settingsText)
+      const appSchemes = [...new Set(appPart.split('\n').map((l) => l.trim()).filter(Boolean))].sort()
+      return { schemes: schemes.length ? schemes : appSchemes, appSchemes }
+    }
+
+    const flag = containerFlag(project)
+    const qProj = shellQuote(project)
+    const qDir = shellQuote(dirname(project))
+    const script = `
+PROJ=${qProj}
+DIR=${qDir}
+containers=("$PROJ")
+if [[ "$PROJ" == *.xcworkspace ]] && [ -f "$PROJ/contents.xcworkspacedata" ]; then
+  while IFS= read -r rel; do
+    [ -n "$rel" ] && containers+=("$DIR/$rel")
+  done < <(grep -oE 'location[[:space:]]*=[[:space:]]*"(group|container):[^"]+\\.xcodeproj"' "$PROJ/contents.xcworkspacedata" | sed -E 's/.*"[^:]+:([^"]+)"/\\1/')
+fi
+all_schemes=()
+app_schemes=()
+for c in "\${containers[@]}"; do
+  for sd in "$c/xcshareddata/xcschemes" "$c"/xcuserdata/*/xcschemes; do
+    [ -d "$sd" ] || continue
+    for f in "$sd"/*.xcscheme; do
+      [ -f "$f" ] || continue
+      name=$(basename "$f" .xcscheme)
+      all_schemes+=("$name")
+      if grep -qE 'BuildableName[[:space:]]*=[[:space:]]*"[^"]+\\.app"' "$f" 2>/dev/null; then
+        app_schemes+=("$name")
+      fi
+    done
+  done
+done
+printf '===DISK_SCHEMES===\\n'
+for s in "\${all_schemes[@]}"; do printf '%s\\n' "$s"; done
+printf '===APP_SCHEMES===\\n'
+for s in "\${app_schemes[@]}"; do printf '%s\\n' "$s"; done
+printf '===XCODEBUILD===\\n'
+if [ "\${#app_schemes[@]}" -eq 0 ]; then
+  xcrun xcodebuild -list -json ${flag} "$PROJ" 2>/dev/null || true
+fi
+`
+    const { stdout } = await this.runRemote(script, 30_000)
+    const [diskPart = '', afterDisk = ''] = stdout.split('===APP_SCHEMES===')
+    const [appPart = '', listPart = ''] = afterDisk.split('===XCODEBUILD===')
+    const diskSchemes = diskPart
+      .replace(/^[\s\S]*?===DISK_SCHEMES===\n?/, '')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)
+    const appSchemes = [...new Set(appPart.split('\n').map((l) => l.trim()).filter(Boolean))].sort()
+    const jsonText = listPart.trim()
+    const listedSchemes = jsonText.startsWith('{') ? parseSchemes(jsonText) : []
+    const schemes = [...new Set([...diskSchemes, ...listedSchemes])].sort()
+    return { schemes, appSchemes }
+  }
+
+  async listConfigurations(platform: Platform, project: string, target?: string): Promise<string[]> {
+    if (platform !== 'android') return ['Debug', 'Release']
+    if (!target) return ['debug', 'release']
+    const rel = target.replace(/^:/, '').replace(/:/g, '/')
+    const dir = rel ? `${project}/${rel}` : project
+    const qDir = shellQuote(dir)
+    const script = `
+DIR=${qDir}
+if [ -f "$DIR/build.gradle.kts" ]; then cat "$DIR/build.gradle.kts"
+elif [ -f "$DIR/build.gradle" ]; then cat "$DIR/build.gradle"
+fi
+`
+    const { stdout } = await this.runRemote(script, 15_000)
+    return stdout.trim() ? parseVariants(stdout) : ['debug', 'release']
+  }
+
+  async listDevices(): Promise<{ devices: Device[]; error?: string }> {
+    const script = `
+UNAME=$(uname -s)
+printf '===UNAME===\\n%s\\n' "$UNAME"
+if [ "$UNAME" = "Darwin" ]; then
+  printf '===SIMCTL===\\n'
+  xcrun simctl list devices available -j 2>/dev/null || true
+  printf '\\n===DEVICECTL===\\n'
+  TMPF=$(mktemp)
+  if xcrun devicectl list devices --json-output "$TMPF" -q 2>/dev/null; then
+    cat "$TMPF"
+  fi
+  rm -f "$TMPF"
+fi
+SDK="\${ANDROID_HOME:-\${ANDROID_SDK_ROOT:-}}"
+if [ -z "$SDK" ]; then
+  [ -d "$HOME/Library/Android/sdk" ] && SDK="$HOME/Library/Android/sdk"
+  [ -z "$SDK" ] && [ -d "$HOME/Android/Sdk" ] && SDK="$HOME/Android/Sdk"
+fi
+ADB="$SDK/platform-tools/adb"
+[ ! -x "$ADB" ] && command -v adb >/dev/null 2>&1 && ADB="$(command -v adb)"
+EMU="$SDK/emulator/emulator"
+[ ! -x "$EMU" ] && command -v emulator >/dev/null 2>&1 && EMU="$(command -v emulator)"
+printf '\\n===AVDS===\\n'
+[ -x "$EMU" ] && "$EMU" -list-avds 2>/dev/null || true
+printf '\\n===ADB===\\n'
+[ -x "$ADB" ] && "$ADB" devices -l 2>/dev/null || true
+printf '\\n===EMU_AVDS===\\n'
+if [ -x "$ADB" ]; then
+  "$ADB" devices 2>/dev/null | awk '/^emulator-[0-9]+[[:space:]]+device/{print $1}' | while IFS= read -r serial; do
+    avd=$("$ADB" -s "$serial" emu avd name 2>/dev/null | tr -d '\\r' | head -1)
+    [ -n "$avd" ] && [ "$avd" != "OK" ] && printf '%s\\t%s\\n' "$serial" "$avd"
+  done
+fi
+`
+    const { stdout } = await this.runRemote(script, 35_000)
+    const section = (name: string): string => {
+      const marker = `===${name}===\n`
+      const start = stdout.indexOf(marker)
+      if (start < 0) return ''
+      const rest = stdout.slice(start + marker.length)
+      const next = rest.search(/\n===[A-Z_]+===\n/)
+      return (next < 0 ? rest : rest.slice(0, next)).trim()
+    }
+    const devices: Device[] = []
+    const simJson = section('SIMCTL')
+    if (simJson.startsWith('{')) {
+      try {
+        devices.push(...parseSimctlDevices(simJson))
+      } catch {
+        // Ignore malformed simctl output.
+      }
+    }
+    const devJson = section('DEVICECTL')
+    if (devJson.startsWith('{')) {
+      try {
+        devices.unshift(...parseDevicectlDevices(devJson))
+      } catch {
+        // Ignore malformed devicectl output.
+      }
+    }
+    const avds = section('AVDS')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => Boolean(l) && !l.startsWith('INFO'))
+    const adbRaw = parseAdbDevices(section('ADB'))
+    const bootedAvds = new Set<string>()
+    for (const line of section('EMU_AVDS').split('\n')) {
+      const [, avd] = line.split('\t')
+      if (avd?.trim()) bootedAvds.add(avd.trim())
+    }
+    for (const d of adbRaw) {
+      if (d.serial.startsWith('emulator-')) continue
+      const connected = d.state === 'device'
+      devices.push({
+        platform: 'android',
+        kind: 'device',
+        udid: d.serial,
+        name: d.model ?? d.serial,
+        state: connected ? 'connected' : 'unavailable',
+        ...(connected ? { transport: adbTransport(d.serial) } : {}),
+        os: connected ? '' : d.state
+      })
+    }
+    for (const avd of avds) {
+      devices.push({
+        platform: 'android',
+        kind: 'simulator',
+        udid: avd,
+        name: avd.replace(/_/g, ' '),
+        state: bootedAvds.has(avd) ? 'booted' : 'shutdown',
+        os: ''
+      })
+    }
+    for (const d of adbRaw) {
+      if (d.serial.startsWith('emulator-') && d.state === 'device') {
+        const already = devices.some((x) => x.platform === 'android' && x.kind === 'simulator' && x.state === 'booted')
+        if (!already && avds.length === 0) {
+          devices.push({
+            platform: 'android',
+            kind: 'simulator',
+            udid: d.serial,
+            name: d.model ?? d.serial,
+            state: 'booted',
+            os: ''
+          })
+        }
+      }
+    }
+    return { devices }
+  }
+
+  async createSimulator(name: string, base: Device): Promise<string> {
+    if (!base.deviceTypeId || !base.runtimeId) throw new Error(`${base.name} is not a simulator`)
+    const { stdout } = await this.runRemote(
+      `xcrun simctl create ${shellQuote(name)} ${shellQuote(base.deviceTypeId)} ${shellQuote(base.runtimeId)}`,
+      30_000
+    )
+    const udid = stdout.trim().split('\n').pop()?.trim() ?? ''
+    if (!udid) throw new Error(`Failed to create simulator "${name}" on ${this.target}`)
+    return udid
+  }
+
+  async startRun(request: RemoteRunStartRequest): Promise<RemoteRunStartResult> {
+    const hash = createHash('sha1').update(request.workspacePath).digest('hex').slice(0, 12)
+    const isAndroid = request.platform === 'android'
+    const scriptName = isAndroid ? 'android-run.sh' : 'ios-run.sh'
+    const scriptBody = isAndroid ? ANDROID_RUN_SCRIPT : IOS_RUN_SCRIPT
+    const scriptB64 = Buffer.from(scriptBody, 'utf8').toString('base64')
+    const cwd = isAndroid ? request.config.project : dirname(request.config.project)
+    const openFlag = request.openEmulator ? '1' : '0'
+    const runArgs = isAndroid
+      ? [
+          request.config.destination.kind,
+          request.config.destination.udid,
+          request.config.project,
+          request.config.scheme,
+          request.config.configuration,
+          openFlag
+        ]
+      : [
+          request.config.destination.kind,
+          request.config.destination.udid,
+          containerFlag(request.config.project),
+          request.config.project,
+          request.config.scheme,
+          request.config.configuration,
+          openFlag
+        ]
+
+    const quotedArgs = runArgs.map(shellQuote).join(' ')
+    const qCwd = shellQuote(cwd)
+    const qWorktreeId = shellQuote(request.workspaceId)
+    const script = `
+set -e
+WDIR="\${TMPDIR:-/tmp}"
+WDIR="\${WDIR%/}/orca-angel-mobilebridge"
+mkdir -p "$WDIR"
+chmod 700 "$WDIR"
+SCRIPT="$WDIR/${scriptName}"
+printf '%s' '${scriptB64}' | base64 -d > "$SCRIPT"
+chmod 700 "$SCRIPT"
+STATUS="$WDIR/status-${hash}.txt"
+LOG="$WDIR/build-${hash}.log"
+OUT="$WDIR/out-${hash}.log"
+printf 'preparing\\n' > "$STATUS"
+: > "$OUT"
+cat > "$WDIR/follow.sh" << 'FOLLOW_EOF'
+#!/bin/bash
+OUT="$1"; PID="$2"
+tail -n +1 -f "$OUT" &
+TAIL=$!
+trap 'kill "$TAIL" 2>/dev/null; exit 0' INT TERM
+while kill -0 "$PID" 2>/dev/null; do sleep 0.5; done
+sleep 0.3
+kill "$TAIL" 2>/dev/null
+FOLLOW_EOF
+chmod 700 "$WDIR/follow.sh"
+cd ${qCwd}
+if [ "${isAndroid ? '1' : '0'}" = "1" ]; then
+  SDK="\${ANDROID_HOME:-\${ANDROID_SDK_ROOT:-}}"
+  if [ -z "$SDK" ]; then
+    [ -d "$HOME/Library/Android/sdk" ] && SDK="$HOME/Library/Android/sdk"
+    [ -z "$SDK" ] && [ -d "$HOME/Android/Sdk" ] && SDK="$HOME/Android/Sdk"
+  fi
+  JDK="\${JAVA_HOME:-}"
+  for cand in "/Applications/Android Studio.app/Contents/jbr/Contents/Home" "/opt/android-studio/jbr" "$HOME/android-studio/jbr"; do
+    [ -z "$JDK" ] && [ -d "$cand" ] && JDK="$cand"
+  done
+  PID=$(python3 -c '
+import os, subprocess, sys
+out = open(sys.argv[1], "wb")
+p = subprocess.Popen(["/bin/bash", *sys.argv[2:]], stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+print(p.pid)
+' "$OUT" "$SCRIPT" "$STATUS" ${quotedArgs} "$LOG" "$SDK" "$JDK" ${qWorktreeId})
+else
+  PID=$(python3 -c '
+import os, subprocess, sys
+out = open(sys.argv[1], "wb")
+p = subprocess.Popen(["/bin/bash", *sys.argv[2:]], stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+print(p.pid)
+' "$OUT" "$SCRIPT" "$STATUS" ${quotedArgs} "$LOG" ${qWorktreeId})
+fi
+printf 'PID=%s\\nSTATUS=%s\\nLOG=%s\\nOUT=%s\\nFOLLOW=%s\\n' "$PID" "$STATUS" "$LOG" "$OUT" "$WDIR/follow.sh"
+`
+    const { stdout } = await this.runRemote(script, 30_000)
+    const kv: Record<string, string> = {}
+    for (const line of stdout.split('\n')) {
+      const idx = line.indexOf('=')
+      if (idx > 0) kv[line.slice(0, idx)] = line.slice(idx + 1).trim()
+    }
+    const pid = Number(kv.PID)
+    if (!Number.isFinite(pid) || pid <= 0 || !kv.STATUS || !kv.LOG || !kv.OUT || !kv.FOLLOW) {
+      throw new Error(`Failed to start remote build on ${this.target}`)
+    }
+    return {
+      pid,
+      statusFile: kv.STATUS,
+      logFile: kv.LOG,
+      outFile: kv.OUT,
+      followCommand: `${shellQuote(kv.FOLLOW)} ${shellQuote(kv.OUT)} ${pid}`
+    }
+  }
+
+  async pollRun(params: {
+    pid?: number
+    statusFile: string
+    logPath?: string
+    outPath?: string
+    lastRaw?: string
+    includeLog?: boolean
+  }): Promise<RemoteRunPollResult> {
+    const pid = params.pid ?? 0
+    const qStatus = shellQuote(params.statusFile)
+    const livePath = params.includeLog ? params.outPath || params.logPath : undefined
+    const qLive = livePath ? shellQuote(livePath) : ''
+    const liveSnippet = livePath
+      ? `LOGB64=""\n[ -f ${qLive} ] && LOGB64=$(tail -c 24576 ${qLive} 2>/dev/null | base64 | tr -d '\\r\\n')\nprintf 'LOGB64=%s\\n' "$LOGB64"\n`
+      : ''
+    const script = `
+ALIVE=0
+if [ "${pid}" -gt 0 ] && kill -0 "${pid}" 2>/dev/null; then ALIVE=1; fi
+RAW=""
+[ -f ${qStatus} ] && RAW=$(cat ${qStatus} 2>/dev/null | tr -d '\\r')
+printf 'ALIVE=%s\\nRAW=%s\\n' "$ALIVE" "$RAW"
+${liveSnippet}`
+    const { stdout } = await this.runRemote(script, 12_000)
+    const lines = stdout.split('\n')
+    const alive = lines.find((l) => l.startsWith('ALIVE='))?.slice(6).trim() === '1'
+    const rawStatus = (lines.find((l) => l.startsWith('RAW='))?.slice(4) ?? '').trim()
+    const result: RemoteRunPollResult = { alive, rawStatus }
+    const logB64 = lines.find((l) => l.startsWith('LOGB64='))?.slice(7).trim()
+    if (logB64) {
+      try {
+        const decoded = Buffer.from(logB64, 'base64').toString('utf8')
+        const formatted = formatLiveLog(decoded)
+        if (formatted) result.liveLog = formatted
+      } catch {
+        // Ignore malformed tail decode.
+      }
+    }
+    if (rawStatus && rawStatus !== (params.lastRaw ?? '')) {
+      const [word, ...rest] = rawStatus.split(':')
+      const phase = word as RunPhase
+      const detail = rest.join(':') || undefined
+      if (phase === 'failed' && params.logPath) {
+        const log = await this.readFile(params.logPath, 512 * 1024).catch(() => '')
+        if (log) {
+          result.errors = extractBuildErrors(log)
+          result.logTail = logTail(log)
+        }
+      } else if (phase === 'crashed' && detail) {
+        result.crashPath = detail
+        const text = await this.readFile(detail, 512 * 1024).catch(() => '')
+        if (text) {
+          try {
+            const { title, summary } = summarizeCrashFile(detail, text)
+            result.crashTitle = title
+            result.crashSummary = summary.slice(0, 12_000)
+          } catch {
+            // Keep crashPath even if report format is unrecognized.
+          }
+        }
+      }
+    }
+    return result
+  }
+
+  async stopRun(pid: number): Promise<void> {
+    if (!Number.isFinite(pid) || pid <= 0) return
+    await this.runRemote(`kill -TERM -- -${pid} 2>/dev/null || kill -TERM ${pid} 2>/dev/null || true`, 10_000)
+  }
+
+  async readFile(path: string, maxBytes = 512 * 1024): Promise<string> {
+    const bytes = Math.max(1024, Math.min(maxBytes, 2 * 1024 * 1024))
+    const { stdout } = await this.runRemote(`tail -c ${bytes} ${shellQuote(path)} 2>/dev/null || true`, 20_000)
+    return stdout
+  }
+}
+
+export { schemeBuildsApp }

@@ -1,0 +1,189 @@
+{
+  "manifestVersion": 2,
+  "id": "angel-mobilebridge",
+  "name": "Angel MobileBridge",
+  "version": "0.9.0",
+  "description": "Build, run, and interactively preview iOS, tvOS, and Android apps across local and remote Macs — simulators, foldable iPhone Duo, physical devices, live logs, and one-click AI build fixes.",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "main",
+        "title": "Angel MobileBridge",
+        "icon": "rocket",
+        "entry": "src/main-panel.html",
+        "ui": "html"
+      },
+      {
+        "id": "preview",
+        "title": "Device Preview",
+        "icon": "layers",
+        "entry": "src/preview-panel.html",
+        "ui": "html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "mobilebridge.run",
+        "title": "Angel MobileBridge: Build & Run",
+        "when": "workspace"
+      },
+      {
+        "id": "mobilebridge.stop",
+        "title": "Angel MobileBridge: Stop",
+        "when": "workspace"
+      },
+      {
+        "id": "mobilebridge.preview",
+        "title": "Angel MobileBridge: Open Device Preview",
+        "when": "workspace"
+      },
+      {
+        "id": "mobilebridge.bridge.enable",
+        "title": "Angel MobileBridge: Enable Remote Bridge Server"
+      },
+      {
+        "id": "mobilebridge.bridge.status",
+        "title": "Angel MobileBridge: Remote Bridge Status"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "mobilebridge.run",
+        "key": "Mod+Alt+R",
+        "when": "workspace"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "run",
+        "text": "MobileBridge",
+        "icon": "rocket",
+        "tooltip": "Build & Run the active worktree's mobile app",
+        "command": "mobilebridge.run"
+      }
+    ],
+    "events": [
+      {
+        "on": "workspace.changed"
+      }
+    ],
+    "settings": [
+      {
+        "key": "bridge.server.enabled",
+        "type": "boolean",
+        "title": "Enable Remote Bridge Server",
+        "description": "Allow paired Orca desktops to discover projects/devices, run builds, and stream live simulator previews from this machine over HTTP JSON-RPC.",
+        "default": false
+      },
+      {
+        "key": "bridge.server.bind",
+        "type": "string",
+        "title": "Bridge Server Bind Address",
+        "description": "Address the Remote Bridge Server listens on (0.0.0.0 for LAN/Tailscale/WireGuard, or 127.0.0.1 for localhost/reverse proxy only).",
+        "default": "0.0.0.0"
+      },
+      {
+        "key": "bridge.server.port",
+        "type": "number",
+        "title": "Bridge Server Port",
+        "description": "TCP port for the Remote Bridge Server.",
+        "default": 47821
+      },
+      {
+        "key": "bridge.server.token",
+        "type": "string",
+        "title": "Bridge Server Token",
+        "description": "Bearer token clients must send to access this machine's Remote Bridge Server (required unless bound to localhost).",
+        "default": ""
+      },
+      {
+        "key": "remote.bridgePort",
+        "type": "number",
+        "title": "Remote Bridge Port",
+        "description": "Default TCP port used when connecting to paired remote Orca hosts running Angel MobileBridge.",
+        "default": 47821
+      },
+      {
+        "key": "remote.bridgeToken",
+        "type": "string",
+        "title": "Remote Bridge Token",
+        "description": "Default bearer token for paired remote Orca hosts running Angel MobileBridge's Bridge Server.",
+        "default": ""
+      },
+      {
+        "key": "remote.sshFallback",
+        "type": "boolean",
+        "title": "Fall Back to SSH",
+        "description": "When a paired remote host's Bridge Server is unreachable, try passwordless SSH (ControlMaster) automatically.",
+        "default": true
+      },
+      {
+        "key": "remote.sshUser",
+        "type": "string",
+        "title": "Remote SSH Username",
+        "description": "Optional default SSH username for paired remote Orca hosts when SSH fallback is used.",
+        "default": ""
+      },
+      {
+        "key": "remote.hosts",
+        "type": "string",
+        "title": "Remote Host Overrides",
+        "description": "Optional per-environment overrides: JSON object or one `env = https://host` / `env = http://host:port` / `env = ssh://user@host` per line.",
+        "default": ""
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "terminal:send"
+    },
+    {
+      "kind": "notifications:show"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ],
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "Angel MobileBridge panels building and interactively previewing an iOS app across local and remote Macs."
+  },
+  "screenshots": [
+    {
+      "path": "assets/screenshot-main.png",
+      "alt": "Angel MobileBridge main panel showing multi-target switching, device picker with physical devices, and build settings.",
+      "caption": "Local & remote builds, one sidebar"
+    },
+    {
+      "path": "assets/screenshot-preview.png",
+      "alt": "Interactive Device Preview sidebar with foldable iPhone Duo controls and adaptive LAN/WAN streaming presets.",
+      "caption": "Interactive Device Preview & iPhone Duo"
+    },
+    {
+      "path": "assets/screenshot-remote.png",
+      "alt": "Active runs across local and paired remote Mac hosts with inline live console logs.",
+      "caption": "Live console logs across worktrees"
+    },
+    {
+      "path": "assets/screenshot-errors.png",
+      "alt": "Build failure summary with multi-line compiler diagnostics and one-click Fix with AI.",
+      "caption": "One-click Fix with AI"
+    }
+  ]
+}
