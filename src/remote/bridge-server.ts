@@ -630,6 +630,7 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
         }
         const rawStatus = statusFile ? (await readFile(statusFile, 'utf8').catch(() => '')).trim() : ''
         const alive = pid ? isAlive(pid) : false
+        if (pid && !alive) ownedPids.delete(pid)
         const result: RemoteRunPollResult = { alive, rawStatus }
         const currentPhase = rawStatus.split(':')[0] as RunPhase
         if ((includeLog || isActive(currentPhase)) && (outPath || logPath)) {
@@ -678,11 +679,16 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
           throw Object.assign(new Error('PID is not owned by this Bridge Server'), { status: 403 })
         }
         stopProcessGroup(pid)
+        ownedPids.delete(pid)
         return { stopped: true }
       }
       case 'log.read': {
         const filePath = String(params.path ?? '')
-        const maxBytes = Math.min(Number(params.maxBytes) || DEFAULT_MAX_LOG_BYTES, 2 * 1024 * 1024)
+        const rawMax = Number(params.maxBytes)
+        const maxBytes =
+          Number.isFinite(rawMax) && rawMax > 0
+            ? Math.min(Math.floor(rawMax), 2 * 1024 * 1024)
+            : DEFAULT_MAX_LOG_BYTES
         if (!filePath || !(await isAllowedLogPath(filePath))) {
           throw Object.assign(new Error('Path is outside Angel MobileBridge logs'), { status: 403 })
         }
@@ -1068,6 +1074,10 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
     }
 
     if (sub === 'input' && req.method === 'POST') {
+      if (!isJsonContentType(req.headers['content-type'])) {
+        sendJson(res, 415, { ok: false, error: 'Content-Type must be application/json' })
+        return true
+      }
       const text = await readBody(req)
       const parsed = JSON.parse(text || '{}') as Record<string, unknown>
       await dispatchPreviewInput(session, parsed)

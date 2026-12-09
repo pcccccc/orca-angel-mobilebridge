@@ -794,6 +794,8 @@ test('per-env remote discovery, dismissal, auto-setup isolation, bridge.toggle, 
     const savedHosts = JSON.parse(String(host.data().settings['remote.hosts'] || '{}'))
     assert.equal(savedHosts['env-a']?.bridgeToken, 'tok-host-A-1234')
     assert.equal(savedHosts['env-c']?.bridgeToken, 'tok-host-B-5678')
+    // Per-host auto-setup tokens must stay scoped to remote.hosts and never leak into the global token.
+    assert.equal(host.data().settings['remote.bridgeToken'], undefined)
     assert.equal(savedHosts['env-c']?.bridgeUrl, `http://127.0.0.1:${serverB.port}`)
 
     // bridge.toggle enables and disables this Mac's local Bridge Server and exposes token/status.

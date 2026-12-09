@@ -1,8 +1,8 @@
 // Discovers a mobile project's real App Icon (iOS/tvOS .appiconset / .icon / .imagestack, or
 // Android mipmap/drawable ic_launcher) and encodes a crisp 96x96 PNG data URI cached per root.
 import { randomBytes } from 'node:crypto'
-import { readdir, readFile, rm } from 'node:fs/promises'
-import { extname, join, relative } from 'node:path'
+import { readdir, readFile, realpath, rm, stat } from 'node:fs/promises'
+import { basename, extname, join, relative, resolve } from 'node:path'
 import { exec } from '../exec'
 import type { Platform } from '../types'
 import { workDir } from './runner'
@@ -76,11 +76,17 @@ async function pickFromAppIconSet(dir: string): Promise<string | null> {
         return { filename: img.filename!, score: s }
       })
       scored.sort((a, b) => b.score - a.score)
+      const dirReal = await realpath(dir).catch(() => resolve(dir))
       for (const item of scored) {
+        if (!item.filename || basename(item.filename) !== item.filename) continue
+        if (!IMAGE_EXTS.has(extname(item.filename).toLowerCase())) continue
         const full = join(dir, item.filename)
         try {
-          await readFile(full)
-          return full
+          const fullReal = await realpath(full)
+          if (fullReal !== dirReal && !fullReal.startsWith(`${dirReal}/`)) continue
+          const st = await stat(fullReal)
+          if (!st.isFile() || st.size === 0 || st.size > MAX_RAW_BYTES * 8) continue
+          return fullReal
         } catch {
           // Missing file referenced in Contents.json; try next.
         }
@@ -193,13 +199,35 @@ async function findAndroidIconFile(root: string): Promise<string | null> {
   return candidates[0]?.path ?? null
 }
 
-async function encodeIconDataUri(filePath: string): Promise<string | null> {
+function detectImageMime(bytes: Buffer): 'image/png' | 'image/jpeg' | 'image/webp' | null {
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return 'image/png'
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg'
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp'
+  }
+  return null
+}
+
+async function encodeIconDataUri(filePath: string, rootDir: string): Promise<string | null> {
+  const rootReal = await realpath(rootDir).catch(() => resolve(rootDir))
+  const fileReal = await realpath(filePath).catch(() => null)
+  if (!fileReal || (fileReal !== rootReal && !fileReal.startsWith(`${rootReal}/`))) return null
+  const st = await stat(fileReal).catch(() => null)
+  if (!st || !st.isFile() || st.size === 0 || st.size > MAX_RAW_BYTES * 8) return null
   if (process.platform === 'darwin') {
     const outPath = join(await workDir(), `icon-${process.pid}-${randomBytes(4).toString('hex')}.png`)
     try {
-      await exec('/usr/bin/sips', ['-Z', '96', '-s', 'format', 'png', filePath, '--out', outPath], { timeoutMs: 4000 })
+      await exec('/usr/bin/sips', ['-Z', '96', '-s', 'format', 'png', fileReal, '--out', outPath], { timeoutMs: 4000 })
       const bytes = await readFile(outPath)
-      if (bytes.length > 0 && bytes.length <= MAX_RAW_BYTES) {
+      if (bytes.length > 0 && bytes.length <= MAX_RAW_BYTES && detectImageMime(bytes) === 'image/png') {
         return `data:image/png;base64,${bytes.toString('base64')}`
       }
     } catch {
@@ -209,10 +237,10 @@ async function encodeIconDataUri(filePath: string): Promise<string | null> {
     }
   }
   try {
-    const bytes = await readFile(filePath)
-    if (bytes.length === 0 || bytes.length > MAX_RAW_BYTES) return null
-    const ext = extname(filePath).toLowerCase()
-    const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : 'image/png'
+    if (st.size > MAX_RAW_BYTES) return null
+    const bytes = await readFile(fileReal)
+    const mime = detectImageMime(bytes)
+    if (!mime || bytes.length === 0 || bytes.length > MAX_RAW_BYTES) return null
     return `data:${mime};base64,${bytes.toString('base64')}`
   } catch {
     return null
@@ -225,7 +253,7 @@ export async function findAppIcon(root: string, platform: Platform): Promise<str
   if (iconCache.has(key)) return iconCache.get(key) ?? undefined
   try {
     const file = platform === 'android' ? await findAndroidIconFile(root) : await findIosIconFile(root)
-    const uri = file ? await encodeIconDataUri(file) : null
+    const uri = file ? await encodeIconDataUri(file, root) : null
     cacheSet(key, uri)
     return uri ?? undefined
   } catch {

@@ -93,8 +93,12 @@ export type CliRequest = {
 export function parseRequest(text: string): CliRequest | null {
   const fields: Record<string, string> = {}
   for (const line of text.split('\n')) {
+    if (!line) continue
     const tab = line.indexOf('\t')
-    if (tab > 0) fields[line.slice(0, tab)] = line.slice(tab + 1)
+    if (tab <= 0) return null
+    const key = line.slice(0, tab)
+    if (key in fields) return null
+    fields[key] = line.slice(tab + 1)
   }
   const cmd = fields.cmd
   if (cmd !== 'run' && cmd !== 'stop' && cmd !== 'status' && cmd !== 'devices' && cmd !== 'bridge') return null

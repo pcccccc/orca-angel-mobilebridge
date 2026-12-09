@@ -2036,9 +2036,6 @@ export default function activate(orca: OrcaWorkerApi): void {
         ...(input.mode ? { mode: input.mode } : {})
       }
       await writeSetting('remote.hosts', JSON.stringify(overrides))
-      if (input.bridgeToken?.trim() && !current.bridgeToken) {
-        await writeSetting('remote.bridgeToken', input.bridgeToken.trim())
-      }
       await markEnvConfigured(envId).catch(() => undefined)
       await remoteManager.invalidate(envId)
     } else if (input.bridgeToken !== undefined) {
@@ -2086,9 +2083,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       ...(customPortUrl ? { bridgeUrl: customPortUrl } : {})
     }
     await writeSetting('remote.hosts', JSON.stringify(overrides))
-    if (!current.bridgeToken) {
-      await writeSetting('remote.bridgeToken', res.token)
-    }
     await markEnvConfigured(env.id)
     await remoteManager.invalidate(env.id)
 

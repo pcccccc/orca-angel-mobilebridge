@@ -24,7 +24,9 @@ import type { Device, Platform, ProjectRef, RunPhase } from '../types'
 import { isSafeSshTarget, type RemoteBackend, type RemoteRunPollResult, type RemoteRunStartRequest, type RemoteRunStartResult } from './types'
 
 const SSH_UID = typeof process.getuid === 'function' ? String(process.getuid()) : 'user'
-const SSH_CONTROL_DIR = join(tmpdir(), `orca-angel-mobilebridge-ssh-${SSH_UID}`)
+// Short folder + socket name keeps ControlPath well under Darwin's 104-byte sun_path limit
+// (leaving room for OpenSSH's 17-byte temporary mux suffix).
+const SSH_CONTROL_DIR = join(tmpdir(), `mb-ssh-${SSH_UID}`)
 
 async function controlPathFor(target: string): Promise<string> {
   await mkdir(SSH_CONTROL_DIR, { recursive: true, mode: 0o700 })
@@ -36,8 +38,8 @@ async function controlPathFor(target: string): Promise<string> {
     throw new Error(`SSH control directory is not owned by current user: ${SSH_CONTROL_DIR}`)
   }
   await chmod(SSH_CONTROL_DIR, 0o700)
-  const hash = createHash('sha1').update(target).digest('hex').slice(0, 14)
-  return join(SSH_CONTROL_DIR, `cm-${hash}.sock`)
+  const hash = createHash('sha1').update(target).digest('hex').slice(0, 10)
+  return join(SSH_CONTROL_DIR, `c-${hash}.sock`)
 }
 
 /** Wraps a bash snippet so it runs with the remote user's login PATH (Homebrew, Xcode, Android SDK). */
@@ -136,7 +138,7 @@ for sub in "" android Android androidApp app App mobile mobile/android apps/andr
     fi
   done
   [ "$has_app" = 1 ] || continue
-  name=$(sed -nE 's/.*rootProject\\.name[[:space:]]*=[[:space:]]*["'\'']([^"'\'']+)["'\''].*/\\1/p' "$settings" | head -1)
+  name=$(sed -nE "s/.*rootProject\\.name[[:space:]]*=[[:space:]]*[\\\"']([^\\\"']+)[\\\"'].*/\\1/p" "$settings" | head -1)
   rel="."
   [ -n "$sub" ] && rel="$sub"
   printf 'ANDROID\\t%s\\t%s\\t%s\\n' "$dir" "$rel" "$name"

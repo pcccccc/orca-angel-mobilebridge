@@ -344,7 +344,11 @@ export function parseBridgeEnableOutput(raw: string): { token?: string; address?
 }
 
 export const REMOTE_BRIDGE_ENABLE_CMD =
-  'sh -c \'U="$(id -u)"; C="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)orca-angel-mobilebridge-$U/mobilebridge"; [ -x "$C" ] || C="${TMPDIR:-/tmp}/orca-angel-mobilebridge-$U/mobilebridge"; [ -x "$C" ] || C="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)orca-angel-mobilebridge/mobilebridge"; [ -x "$C" ] || C="${TMPDIR:-/tmp}/orca-angel-mobilebridge/mobilebridge"; [ -x "$C" ] || C="$HOME/.local/bin/mobilebridge"; if [ -x "$C" ]; then "$C" bridge enable; else printf "\\n__MB_%s__\\n" NOCLI; fi; printf "\\n__MB_%s__\\n" DONE\''
+  'sh -c \'U="$(id -u)"; D="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)"; T="${TMPDIR:-/tmp}"; C=""; ' +
+  'for P in "${D:+${D%/}/orca-angel-mobilebridge-$U/mobilebridge}" "${T%/}/orca-angel-mobilebridge-$U/mobilebridge" "${D:+${D%/}/orca-angel-mobilebridge/mobilebridge}" "$HOME/.local/bin/mobilebridge"; do ' +
+  'case "$P" in /*) if [ -x "$P" ] && [ -O "$P" ]; then C="$P"; break; fi ;; esac; ' +
+  'done; ' +
+  'if [ -n "$C" ]; then "$C" bridge enable; else printf "\\n__MB_%s__\\n" NOCLI; fi; printf "\\n__MB_%s__\\n" DONE\''
 
 export const SENTINEL_DONE_RE = /(?:^|\n)__MB_DONE__(?:\n|$)/
 export const SENTINEL_NOCLI_RE = /(?:^|\n)__MB_NOCLI__(?:\n|$)/

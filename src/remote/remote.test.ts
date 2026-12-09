@@ -1,9 +1,11 @@
-import { mkdir, mkdtemp, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { createServer, request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
-import { installCliSymlink, removeCliSymlink } from '../cli'
+import { installCliSymlink, parseRequest, removeCliSymlink } from '../cli'
+import { REMOTE_BRIDGE_ENABLE_CMD } from '../orca-cli'
 import { workDir } from '../platforms/runner'
 import { BridgeClient } from './bridge-client'
 import { startBridgeServer } from './bridge-server'
@@ -638,6 +640,12 @@ test('BridgeServer hardens loopback auth, Host header, Content-Type, run.poll pa
 
     // 6) run.stop refuses arbitrary PIDs not started by this bridge instance.
     await assert.rejects(() => client.stopRun(999_999), /not owned by this Bridge Server/)
+
+    // 7) log.read clamps negative maxBytes safely instead of mis-slicing the buffer.
+    const bigLog = join(dir, 'work', 'big.log')
+    await writeFile(bigLog, 'A'.repeat(2048))
+    const negRead = await client.readFile(bigLog, -5)
+    assert.equal(negRead.length, 2048)
   } finally {
     await server.close()
     if (prevWorkDir === undefined) delete process.env.ANGEL_MOBILEBRIDGE_WORKDIR
@@ -738,6 +746,38 @@ test('installCliSymlink and removeCliSymlink only manage Angel MobileBridge syml
     await assert.rejects(() => installCliSymlink(cliPath, work, binDir), /refusing to overwrite/)
     await assert.rejects(() => removeCliSymlink(work, binDir), /not managed/)
     assert.equal(await readlink(join(binDir, 'mobilebridge')), foreignTarget)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('CLI parseRequest rejects duplicate fields and REMOTE_BRIDGE_ENABLE_CMD + SSH script pass shell syntax checks', async () => {
+  assert.deepEqual(parseRequest('cmd\tstatus\ncwd\t/Users/dev/App\n'), { cmd: 'status', cwd: '/Users/dev/App' })
+  assert.equal(parseRequest('cmd\tstatus\ncmd\tbridge\n'), null)
+  assert.equal(parseRequest('cmd\tstatus\nbad-line-without-tab\n'), null)
+
+  // Verify REMOTE_BRIDGE_ENABLE_CMD parses cleanly under /bin/sh and never runs a relative path.
+  execFileSync('/bin/sh', ['-n', '-c', REMOTE_BRIDGE_ENABLE_CMD])
+  assert.ok(REMOTE_BRIDGE_ENABLE_CMD.includes('case "$P" in /*)'))
+
+  // Verify the rendered SSH findProjects bash script passes `bash -n` and extracts Gradle rootProject.name.
+  const sshSrc = await readFile(join(process.cwd(), 'src/remote/ssh-client.ts'), 'utf8')
+  const match = sshSrc.match(/async findProjects\(root: string\)[\s\S]*?const script = `([\s\S]*?)`\n/)
+  assert.ok(match?.[1], 'findProjects script not found')
+  const rendered = new Function(`return \`${match[1].replace(/\$\{qRoot\}/g, "'/tmp'")}\``)() as string
+  execFileSync('/bin/bash', ['-n'], { input: rendered })
+  const sedLine = rendered.split('\n').find((l) => l.includes('rootProject'))
+  assert.ok(sedLine, 'rootProject sed line not found')
+  const root = await mkdtemp(join(tmpdir(), 'mobilebridge-sed-test-'))
+  try {
+    const f1 = join(root, 'settings.gradle.kts')
+    const f2 = join(root, 'settings.gradle')
+    await writeFile(f1, 'rootProject.name = "DemoApp"\n')
+    await writeFile(f2, "rootProject.name = 'Brewlog'\n")
+    const n1 = execFileSync('/bin/bash', ['-c', `settings="$1"; ${sedLine}; printf '%s' "$name"`, '_', f1]).toString()
+    const n2 = execFileSync('/bin/bash', ['-c', `settings="$1"; ${sedLine}; printf '%s' "$name"`, '_', f2]).toString()
+    assert.equal(n1, 'DemoApp')
+    assert.equal(n2, 'Brewlog')
   } finally {
     await rm(root, { recursive: true, force: true })
   }
