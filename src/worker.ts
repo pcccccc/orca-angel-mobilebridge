@@ -2,11 +2,14 @@
 // keeps each workspace's run config, drives the status bar item, optionally serves the Remote
 // Bridge Server on this host, and orchestrates builds + live Orca Emulator previews.
 import { createHash, randomBytes } from 'node:crypto'
-import { chmod, mkdir, readdir, readFile, realpath, rename, rm, utimes, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { homedir, networkInterfaces } from 'node:os'
 import { basename, join } from 'node:path'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import { CLI_SCRIPT, parseRequest, type CliRequest } from './cli'
 import { exec, shellQuote } from './exec'
+import { catalogFor, normalizeLocale, t as tr, type SupportedLocale } from './i18n'
 import {
   activateRemoteWorkspace,
   attachEmulator,
@@ -14,10 +17,12 @@ import {
   createRemoteTerminal,
   findRemoteWorkspace,
   focusRemoteTerminal,
+  listEnvironments,
   listOrcaEmulatorDevices,
   listRemoteTerminals,
   openPluginPanel,
-  sendPromptToWorktreeAgent
+  sendPromptToWorktreeAgent,
+  setupRemoteBridgeOverOrca
 } from './orca-cli'
 import {
   DEFAULT_CONFIGURATION,
@@ -43,6 +48,7 @@ import { RemoteManager } from './remote/manager'
 import { PreviewStreamPump } from './remote/preview-pump'
 import {
   DEFAULT_BRIDGE_PORT,
+  isRelayHost,
   parseHostOverrides,
   type RemoteBackend,
   type RemoteSettings
@@ -52,10 +58,12 @@ import {
   supportsEmulatorPreview,
   workspaceKey,
   worktreeSimulatorName,
+  type BridgeServerStatus,
   type Destination,
   type Device,
   type MobileBridgeState,
   type OtherRun,
+  type PairedHostInfo,
   type Platform,
   type ProjectRef,
   type RemoteTransportKind,
@@ -107,6 +115,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   let focusedProjects: ProjectRef[] = []
   let focusedTransport: RemoteTransportKind | undefined
   let focusedRemoteError: string | undefined
+  let uiLocale: SupportedLocale = 'en'
 
   const runs = new Map<string, RunState>() // keyed by workspaceKey(workspace)
   const runWorkspaces = new Map<string, WorkspaceInfo>()
@@ -291,10 +300,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   if (hasSettings()) {
     const sub = orca.settings.onDidChange(({ key }) => {
       if (key.startsWith('bridge.server.')) {
-        void syncBridgeServer()
+        void syncBridgeServer().then(() => publish())
       } else if (key.startsWith('remote.')) {
         void remoteManager.invalidate().then(() => {
           if (focused?.environment) return reloadFocusedRemote()
+          return publish()
         })
       }
     })
@@ -487,7 +497,103 @@ export default function activate(orca: OrcaWorkerApi): void {
     return out.sort((a, b) => (b.run.startedAt ?? 0) - (a.run.startedAt ?? 0))
   }
 
+  const CONFIGURED_ENVS_KEY = 'remote.configuredEnvs'
+  const DISMISSED_ENVS_KEY = 'remote.dismissedEnvs'
+
+  async function readStringList(storageKey: string): Promise<string[]> {
+    const raw = await orca.storage.get(storageKey).catch(() => null)
+    if (!Array.isArray(raw)) return []
+    return raw.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+  }
+
+  async function markEnvConfigured(envId: string): Promise<void> {
+    const configured = new Set(await readStringList(CONFIGURED_ENVS_KEY))
+    configured.add(envId)
+    await orca.storage.set(CONFIGURED_ENVS_KEY, toJson([...configured]))
+    const dismissed = (await readStringList(DISMISSED_ENVS_KEY)).filter((id) => id !== envId)
+    await orca.storage.set(DISMISSED_ENVS_KEY, toJson(dismissed))
+  }
+
+  async function markEnvDismissed(envId: string): Promise<void> {
+    const dismissed = new Set(await readStringList(DISMISSED_ENVS_KEY))
+    dismissed.add(envId)
+    await orca.storage.set(DISMISSED_ENVS_KEY, toJson([...dismissed]))
+  }
+
+  function localLanUrls(bind: string, port: number): string[] {
+    if (bind === '127.0.0.1' || bind === 'localhost' || bind === '::1') {
+      return [`http://127.0.0.1:${port}`]
+    }
+    const ifaces = networkInterfaces()
+    const prioritized: { name: string; addr: string }[] = []
+    for (const [name, list] of Object.entries(ifaces)) {
+      for (const info of list ?? []) {
+        if (info.family !== 'IPv4' || info.internal) continue
+        if (info.address.startsWith('169.254.')) continue
+        prioritized.push({ name, addr: info.address })
+      }
+    }
+    prioritized.sort((a, b) => {
+      const rank = (n: string) => (n === 'en0' ? 0 : n.startsWith('en') ? 1 : n.startsWith('utun') ? 2 : 3)
+      return rank(a.name) - rank(b.name)
+    })
+    const seen = new Set<string>()
+    const urls: string[] = []
+    for (const item of prioritized) {
+      if (seen.has(item.addr)) continue
+      seen.add(item.addr)
+      urls.push(`http://${item.addr}:${port}`)
+    }
+    return urls.length ? urls : [`http://127.0.0.1:${port}`]
+  }
+
+  async function bridgeServerStatus(): Promise<BridgeServerStatus> {
+    const cfg = await readBridgeServerConfig()
+    const activePort = bridgeHandle?.port ?? cfg.port
+    return {
+      enabled: cfg.enabled,
+      listening: Boolean(bridgeHandle),
+      bind: cfg.bind,
+      port: activePort,
+      ...(bridgeHandle?.address ? { address: bridgeHandle.address } : {}),
+      lanUrls: localLanUrls(cfg.bind, activePort),
+      ...(cfg.token ? { token: cfg.token } : {}),
+      ...(bridgeError ? { error: bridgeError } : {})
+    }
+  }
+
+  async function pairedHostsInfo(force = false): Promise<PairedHostInfo[]> {
+    const envs = await listEnvironments(force).catch(() => [])
+    if (!envs.length) return []
+    const [settings, configuredList, dismissedList] = await Promise.all([
+      readRemoteSettings(),
+      readStringList(CONFIGURED_ENVS_KEY),
+      readStringList(DISMISSED_ENVS_KEY)
+    ])
+    const overrides = parseHostOverrides(settings.hosts)
+    const configuredSet = new Set(configuredList)
+    const dismissedSet = new Set(dismissedList)
+    return envs.map((env) => {
+      const ov = overrides[env.id] ?? overrides[env.name] ?? (env.host ? overrides[env.host] : undefined)
+      const configured =
+        configuredSet.has(env.id) ||
+        Boolean(ov?.bridgeToken || ov?.bridgeUrl || ov?.sshTarget) ||
+        Boolean(remoteManager.transportOf(env.id))
+      const dismissed = !configured && dismissedSet.has(env.id)
+      const relay = isRelayHost(env.host || env.name)
+      return {
+        id: env.id,
+        name: env.name,
+        ...(env.host ? { host: env.host } : {}),
+        configured,
+        dismissed,
+        ...(relay ? { isRelay: true } : {})
+      }
+    })
+  }
+
   async function state(): Promise<MobileBridgeState> {
+    const [bridgeServer, pairedHosts] = await Promise.all([bridgeServerStatus(), pairedHostsInfo()])
     if (!focused) {
       return toJson({
         workspace: null,
@@ -495,7 +601,9 @@ export default function activate(orca: OrcaWorkerApi): void {
         config: DEFAULT_CONFIG,
         run: { phase: 'idle' as const },
         otherRuns: otherRuns(),
-        canNavigate: canNavigate()
+        canNavigate: canNavigate(),
+        bridgeServer,
+        pairedHosts
       })
     }
     const key = keyOf(focused)
@@ -511,7 +619,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       otherRuns: otherRuns(),
       canNavigate: canNavigate(),
       ...(focusedTransport ? { transport: focusedTransport } : {}),
-      ...(focusedRemoteError ? { remoteError: focusedRemoteError } : {})
+      ...(focusedRemoteError ? { remoteError: focusedRemoteError } : {}),
+      bridgeServer,
+      pairedHosts
     })
   }
 
@@ -554,7 +664,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   async function updateStatusBar(s: MobileBridgeState): Promise<void> {
     const elsewhere = s.otherRuns.filter((o) => isActive(o.run.phase)).length
-    const elsewhereText = elsewhere ? `${SPINNER[spinFrame]} +${elsewhere} elsewhere` : ''
+    const elsewhereText = elsewhere ? `${SPINNER[spinFrame]} ${tr(uiLocale, 'status.elsewhere', { count: elsewhere })}` : ''
     if (!s.workspace || s.projects.length === 0) {
       await orca.host.call(
         'statusBar.update',
@@ -562,7 +672,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           ? {
               id: STATUS_ITEM,
               visible: true,
-              text: fitStatusText(`${SPINNER[spinFrame]} ${elsewhere} building elsewhere`),
+              text: fitStatusText(`${SPINNER[spinFrame]} ${tr(uiLocale, 'status.buildingElsewhere', { count: elsewhere })}`),
               icon: 'hammer',
               tone: 'accent',
               tooltip: s.otherRuns.map((o) => `${o.run.scheme} · ${o.workspace.name}`).join('\n')
@@ -571,15 +681,15 @@ export default function activate(orca: OrcaWorkerApi): void {
       )
       return
     }
-    const target = (s.config.destination?.name ?? 'choose a destination').replace(/^.*?[’']s\s+/, '')
+    const target = (s.config.destination?.name ?? tr(uiLocale, 'status.chooseDestination')).replace(/^.*?[’']s\s+/, '')
     const scheme = s.config.scheme ?? s.projects[0]?.label.split('/').pop()?.replace(/\.\w+$/, '')
     const hostSuffix = s.workspace.environment ? ` [${s.workspace.environment.name}]` : ''
     const run = s.run
     const labels: Partial<Record<RunPhase, string>> = {
-      preparing: 'Preparing',
-      building: 'Building',
-      installing: 'Installing',
-      launching: 'Launching'
+      preparing: tr(uiLocale, 'phase.preparing'),
+      building: tr(uiLocale, 'phase.building'),
+      installing: tr(uiLocale, 'phase.installing'),
+      launching: tr(uiLocale, 'phase.launching')
     }
     let item: {
       text: string
@@ -592,40 +702,46 @@ export default function activate(orca: OrcaWorkerApi): void {
         text: `${SPINNER[spinFrame]} ${labels[run.phase]} ${progressOf(run, Date.now())}% · ${target}`,
         icon: 'hammer',
         tone: 'accent',
-        tooltip: `${run.scheme} → ${target}${hostSuffix}. Click to restart.`
+        tooltip: tr(uiLocale, 'status.restartTip', { scheme: run.scheme ?? scheme ?? 'App', target, host: hostSuffix })
       }
     } else if (run.phase === 'running') {
       item = {
         text: `${run.scheme} · ${target}`,
         icon: 'play',
         tone: 'success',
-        tooltip: `Running on ${target}${hostSuffix}. Click to rebuild and relaunch.`
+        tooltip: tr(uiLocale, 'status.runningTip', { target, host: hostSuffix })
       }
     } else if (run.phase === 'failed') {
       item = {
-        text: `Failed · ${target}`,
+        text: `${tr(uiLocale, 'phase.failed')} · ${target}`,
         icon: 'error',
         tone: 'danger',
-        tooltip: `${run.message ?? 'Build failed'}${hostSuffix}. Click to retry.`
+        tooltip: tr(uiLocale, 'status.failedTip', { message: run.message ?? tr(uiLocale, 'alert.buildFailed'), host: hostSuffix })
       }
     } else if (run.phase === 'crashed') {
       item = {
-        text: `Crashed · ${target}`,
+        text: `${tr(uiLocale, 'phase.crashed')} · ${target}`,
         icon: 'error',
         tone: 'danger',
-        tooltip: `${run.scheme} crashed: ${run.crashTitle ?? 'see the crash report'}${hostSuffix}. Click to relaunch.`
+        tooltip: tr(uiLocale, 'status.crashedTip', {
+          scheme: run.scheme ?? scheme ?? 'App',
+          reason: run.crashTitle ?? tr(uiLocale, 'alert.seeCrashReport'),
+          host: hostSuffix
+        })
       }
     } else {
       item = {
-        text: `${scheme ?? 'Run'} · ${target}`,
+        text: `${scheme ?? tr(uiLocale, 'btn.run')} · ${target}`,
         icon: 'rocket',
         tone: 'neutral',
-        tooltip: `Build & Run ${s.workspace.name} on ${target}${hostSuffix}`
+        tooltip: tr(uiLocale, 'status.idleTip', { workspace: s.workspace.name, target, host: hostSuffix })
       }
     }
     if (elsewhereText) {
       item.text = `${item.text}  ·  ${elsewhereText}`
-      item.tooltip = `${item.tooltip}\nAlso: ${s.otherRuns.map((o) => `${o.run.scheme} · ${o.workspace.name}`).join(', ')}`
+      item.tooltip = `${item.tooltip}\n${tr(uiLocale, 'status.also', {
+        list: s.otherRuns.map((o) => `${o.run.scheme} · ${o.workspace.name}`).join(', ')
+      })}`
     }
     await orca.host.call('statusBar.update', { id: STATUS_ITEM, visible: true, ...item, text: fitStatusText(item.text) })
   }
@@ -649,6 +765,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const backend = await remoteManager.resolve(workspace.environment)
       focusedTransport = backend.kind
       focusedRemoteError = undefined
+      await markEnvConfigured(workspace.environment.id).catch(() => undefined)
       focusedProjects = await backend.findProjects(workspace.path)
     } catch (e) {
       focusedTransport = undefined
@@ -890,12 +1007,15 @@ export default function activate(orca: OrcaWorkerApi): void {
       ...extra
     })
     if (phase === 'failed') {
-      void notify(`${run.scheme}: ${detail ?? 'failed'}`, workspace.name)
+      void notify(tr(uiLocale, 'notify.failed', { scheme: run.scheme ?? 'App', reason: detail ?? tr(uiLocale, 'phase.failed') }), workspace.name)
     } else if (phase === 'crashed') {
-      void notify(`${run.scheme} crashed: ${extra.crashTitle ?? 'see the crash report'}`, workspace.name)
+      void notify(
+        tr(uiLocale, 'notify.crashed', { scheme: run.scheme ?? 'App', reason: extra.crashTitle ?? tr(uiLocale, 'alert.seeCrashReport') }),
+        workspace.name
+      )
     } else if (phase === 'launching' || phase === 'running') {
       if (phase === 'running') {
-        void notify(`${run.scheme} is running on ${run.destinationName}`, workspace.name)
+        void notify(tr(uiLocale, 'notify.running', { scheme: run.scheme ?? 'App', target: run.destinationName ?? '' }), workspace.name)
       }
       if (
         run.destinationUdid &&
@@ -1572,7 +1692,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   registerCommand('mobilebridge.bridge.enable', async () => {
     try {
       const msg = await enableBridgeServer()
-      await notify('Remote Bridge Server is running', 'Bridge')
+      await notify(tr(uiLocale, 'notify.bridgeRunning'), tr(uiLocale, 'bridge.title'))
+      void publish()
       return msg
     } catch (e) {
       return `Failed to start Remote Bridge Server: ${(e as Error).message}`
@@ -1584,6 +1705,16 @@ export default function activate(orca: OrcaWorkerApi): void {
   // ── Events & panel handlers ─────────────────────────────────────────────────────────────────
 
   orca.events.on('workspace.changed', ({ context }) => focus(context))
+
+  orca.panels.handle('i18n.get', async (input) => {
+    const nextLocale = normalizeLocale(input?.locale)
+    const changed = nextLocale !== uiLocale
+    uiLocale = nextLocale
+    if (changed && lastState) {
+      void updateStatusBar(lastState).catch(() => undefined)
+    }
+    return toJson(catalogFor(nextLocale))
+  })
 
   orca.panels.handle('state.get', async () => {
     if (!focused) await focus(await orca.host.call('workspace.readContext'))
@@ -1829,9 +1960,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('remote.configure', async (input) => {
     const envId = input.envId || focused?.environment?.id
-    if (input.bridgeToken !== undefined && !input.bridgeUrl && !input.sshTarget && !input.mode) {
-      await writeSetting('remote.bridgeToken', input.bridgeToken.trim())
-    } else if (envId) {
+    if (envId) {
       const current = await readRemoteSettings()
       const overrides = parseHostOverrides(current.hosts)
       const existing = overrides[envId] ?? {}
@@ -1843,14 +1972,90 @@ export default function activate(orca: OrcaWorkerApi): void {
         ...(input.mode ? { mode: input.mode } : {})
       }
       await writeSetting('remote.hosts', JSON.stringify(overrides))
-      if (input.bridgeToken && !current.bridgeToken) {
+      if (input.bridgeToken?.trim() && !current.bridgeToken) {
         await writeSetting('remote.bridgeToken', input.bridgeToken.trim())
       }
+      await markEnvConfigured(envId).catch(() => undefined)
+      await remoteManager.invalidate(envId)
+    } else if (input.bridgeToken !== undefined) {
+      await writeSetting('remote.bridgeToken', input.bridgeToken.trim())
+      await remoteManager.invalidate()
     }
     return reloadFocusedRemote()
   })
 
   orca.panels.handle('remote.retry', () => reloadFocusedRemote())
+
+  orca.panels.handle('remote.dismissSetup', async ({ envId }) => {
+    if (envId) await markEnvDismissed(envId)
+    return publish()
+  })
+
+  orca.panels.handle('remote.autoSetup', async ({ envId }) => {
+    const envs = await listEnvironments(true).catch(() => [])
+    const env =
+      envs.find((e) => e.id === envId) ??
+      (focused?.environment?.id === envId ? focused.environment : undefined)
+    if (!env) {
+      return toJson({ ok: false, code: 'not_found' as const, message: 'Paired environment not found', state: await state() })
+    }
+    const res = await setupRemoteBridgeOverOrca(env)
+    if (!res.ok || !res.token) {
+      return toJson({
+        ok: false,
+        code: res.code ?? ('error' as const),
+        ...(res.message ? { message: res.message } : {}),
+        state: await state()
+      })
+    }
+    const current = await readRemoteSettings()
+    const overrides = parseHostOverrides(current.hosts)
+    const existing = overrides[env.id] ?? {}
+    const relay = isRelayHost(env.host || env.name)
+    const customPortUrl =
+      !existing.bridgeUrl && !relay && env.host && res.port && res.port !== current.bridgePort
+        ? `http://${env.host}:${res.port}`
+        : undefined
+    overrides[env.id] = {
+      ...existing,
+      bridgeToken: res.token,
+      ...(customPortUrl ? { bridgeUrl: customPortUrl } : {})
+    }
+    await writeSetting('remote.hosts', JSON.stringify(overrides))
+    if (!current.bridgeToken) {
+      await writeSetting('remote.bridgeToken', res.token)
+    }
+    await markEnvConfigured(env.id)
+    await remoteManager.invalidate(env.id)
+
+    let connected = false
+    let probeErr: string | undefined
+    try {
+      await remoteManager.resolve(env, true)
+      connected = true
+    } catch (e) {
+      probeErr = (e as Error).message
+    }
+    if (focused?.environment?.id === env.id) {
+      await loadFocusedProjects(focused)
+    }
+    const nextState = await publish()
+    return toJson({
+      ok: true,
+      connected,
+      ...(relay ? { isRelay: true } : {}),
+      ...(probeErr ? { message: probeErr } : {}),
+      state: nextState
+    })
+  })
+
+  orca.panels.handle('bridge.status', async () => toJson(await bridgeServerStatus()))
+
+  orca.panels.handle('bridge.toggle', async ({ enabled }) => {
+    if (enabled) await enableBridgeServer()
+    else await disableBridgeServer()
+    return publish()
+  })
 
   orca.panels.handle('run', () => runFocused())
   orca.panels.handle('stop', ({ key, path }) => stopRun(key ?? path))
@@ -2071,6 +2276,25 @@ export default function activate(orca: OrcaWorkerApi): void {
       'utf8'
     )
     await chmod(cli, 0o755)
+    // Best-effort symlink into ~/.local/bin so `mobilebridge` works in standard user terminals
+    // without touching any existing non-symlink binary or mutating anything during tests.
+    if (!process.env.ANGEL_MOBILEBRIDGE_WORKDIR && !process.env.ANGEL_MOBILEBRIDGE_DISABLE_SYMLINK) {
+      const localBin = join(homedir(), '.local', 'bin')
+      if (existsSync(localBin)) {
+        const linkPath = join(localBin, 'mobilebridge')
+        try {
+          const st = await lstat(linkPath).catch(() => null)
+          if (!st) {
+            await symlink(cli, linkPath)
+          } else if (st.isSymbolicLink()) {
+            await rm(linkPath, { force: true })
+            await symlink(cli, linkPath)
+          }
+        } catch {
+          // Ignore permission errors in ~/.local/bin; full TMPDIR path always works.
+        }
+      }
+    }
     const alive = join(dir, '.alive')
     if (!active) return
     let busy = false
@@ -2098,7 +2322,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   }
 
-  void syncBridgeServer()
+  void syncBridgeServer().then(() => {
+    if (lastState) void publish()
+  })
   restoreRunsReady = restoreRuns()
     .then(() => {
       void publish()

@@ -280,6 +280,157 @@ export async function closeRemoteTerminal(envId: string, terminalId: string): Pr
   await runOrcaJson(['terminal', 'close', '--environment', envId, '--terminal', terminalId, '--tab'])
 }
 
+/** Reads recent output lines from a terminal on a paired remote environment. */
+export async function readRemoteTerminal(envId: string, terminalId: string, limit = 200): Promise<{ status: string; text: string }> {
+  const res = await runOrcaJson<{
+    terminal?: { status?: string; tail?: string[] }
+    status?: string
+    tail?: string[]
+  }>(['terminal', 'read', '--environment', envId, '--terminal', terminalId, '--limit', String(limit)], 12_000)
+  const term = res?.terminal ?? res
+  const tail = Array.isArray(term?.tail) ? term.tail : []
+  return { status: term?.status ?? 'unknown', text: tail.join('\n') }
+}
+
+export type RemotePluginRow = {
+  pluginKey?: string
+  id?: string
+  name?: string
+  status?: string
+}
+
+/** Lists plugins installed on a paired remote Orca environment. */
+export async function listRemotePlugins(envId: string): Promise<RemotePluginRow[]> {
+  if (process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI === '1') return []
+  const res = await runOrcaJson<{ plugins?: RemotePluginRow[] }>(['plugin', 'list', '--environment', envId], 15_000)
+  return Array.isArray(res?.plugins) ? res.plugins : []
+}
+
+export type RemoteAutoSetupResult = {
+  ok: boolean
+  code?: 'not_installed' | 'disabled' | 'no_worktree' | 'timeout' | 'token_missing' | 'error'
+  token?: string
+  port?: number
+  address?: string
+  message?: string
+}
+
+function stripAnsi(text: string): string {
+  return text.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r/g, '')
+}
+
+/** Parses token & optional listening URL/port emitted by `mobilebridge bridge enable`. */
+export function parseBridgeEnableOutput(raw: string): { token?: string; address?: string; port?: number } {
+  const clean = stripAnsi(raw)
+  const tokenMatch = /(?:^|\n)\s*Token:\s*([A-Za-z0-9_-]{8,})/m.exec(clean)
+  const addrMatch = /listening on\s+(https?:\/\/[^\s]+)/i.exec(clean)
+  const address = addrMatch?.[1]?.trim()
+  let port: number | undefined
+  if (address) {
+    try {
+      const parsed = new URL(address)
+      const n = Number(parsed.port)
+      if (Number.isFinite(n) && n > 0) port = n
+    } catch {
+      // Ignore malformed URLs.
+    }
+  }
+  return {
+    ...(tokenMatch?.[1] ? { token: tokenMatch[1].trim() } : {}),
+    ...(address ? { address } : {}),
+    ...(port ? { port } : {})
+  }
+}
+
+const REMOTE_BRIDGE_ENABLE_CMD =
+  'sh -c \'for c in "$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)orca-angel-mobilebridge/mobilebridge" "${TMPDIR:-/tmp}/orca-angel-mobilebridge/mobilebridge" "$HOME/.local/bin/mobilebridge"; do [ -x "$c" ] && { "$c" bridge enable; echo MB_SETUP_DONE; exit 0; }; done; echo MB_NO_CLI; echo MB_SETUP_DONE\''
+
+/** Opt-in guided setup over Orca's native pairing: verifies Angel MobileBridge is installed & running
+ *  on `env`, enables its Remote Bridge Server via an ephemeral terminal, and returns the Bridge token. */
+export async function setupRemoteBridgeOverOrca(env: RemoteEnvironment): Promise<RemoteAutoSetupResult> {
+  const mockPath = process.env.ANGEL_MOBILEBRIDGE_REMOTE_SETUP_MOCK
+  if (mockPath) {
+    try {
+      const raw = JSON.parse(await readFile(mockPath, 'utf8')) as Record<string, RemoteAutoSetupResult>
+      const hit = raw[env.id] ?? raw[env.name] ?? raw.default
+      if (hit) return hit
+    } catch (e) {
+      return { ok: false, code: 'error', message: (e as Error).message }
+    }
+  }
+  if (process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI === '1') {
+    return { ok: false, code: 'error', message: 'Orca CLI disabled in test mode' }
+  }
+
+  let plugins: RemotePluginRow[]
+  try {
+    plugins = await listRemotePlugins(env.id)
+  } catch (e) {
+    return { ok: false, code: 'error', message: (e as Error).message }
+  }
+  const hit = plugins.find(
+    (p) =>
+      p.pluginKey?.endsWith('.angel-mobilebridge') ||
+      p.id === 'angel-mobilebridge' ||
+      p.name === 'Angel MobileBridge'
+  )
+  if (!hit) {
+    return { ok: false, code: 'not_installed', message: `Angel MobileBridge is not installed on ${env.name}.` }
+  }
+  if (hit.status && hit.status !== 'running') {
+    return { ok: false, code: 'disabled', message: `Angel MobileBridge is ${hit.status} on ${env.name}.` }
+  }
+
+  let worktrees: WorkspaceInfo[]
+  try {
+    worktrees = await listEnvironmentWorktrees(env, true)
+  } catch (e) {
+    return { ok: false, code: 'error', message: (e as Error).message }
+  }
+  const wt = worktrees[0]
+  if (!wt) {
+    return { ok: false, code: 'no_worktree', message: `No active worktree found on ${env.name}.` }
+  }
+
+  let terminalId: string | undefined
+  try {
+    ;({ terminalId } = await createRemoteTerminal(env.id, wt.id, 'MobileBridge Setup', REMOTE_BRIDGE_ENABLE_CMD))
+    const deadline = Date.now() + 18_000
+    let lastText = ''
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 500))
+      const read = await readRemoteTerminal(env.id, terminalId).catch(() => null)
+      if (read?.text) lastText = read.text
+      const clean = stripAnsi(lastText)
+      const parsed = parseBridgeEnableOutput(clean)
+      if (parsed.token) {
+        return { ok: true, ...parsed }
+      }
+      if (clean.includes('MB_NO_CLI')) {
+        return {
+          ok: false,
+          code: 'disabled',
+          message: `Angel MobileBridge worker is not ready on ${env.name}.`
+        }
+      }
+      if (clean.includes('MB_SETUP_DONE') || read?.status === 'exited') {
+        return {
+          ok: false,
+          code: 'token_missing',
+          message: clean.trim().split('\n').filter(Boolean).slice(-3).join(' · ') || 'Bridge token was not printed.'
+        }
+      }
+    }
+    return { ok: false, code: 'timeout', message: `Timed out waiting for Bridge Server on ${env.name}.` }
+  } catch (e) {
+    return { ok: false, code: 'error', message: (e as Error).message }
+  } finally {
+    if (terminalId) {
+      await closeRemoteTerminal(env.id, terminalId).catch(() => undefined)
+    }
+  }
+}
+
 /** Activates a remote worktree on its host. */
 export async function activateRemoteWorkspace(envId: string, workspaceId: string): Promise<void> {
   await runOrcaJson(['worktree', 'activate', '--environment', envId, '--worktree', worktreeSelector(workspaceId)])

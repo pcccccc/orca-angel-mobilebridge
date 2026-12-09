@@ -651,3 +651,160 @@ test('local workspace preview streams via loopback BridgeServer into Device Prev
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('per-env remote discovery, dismissal, auto-setup isolation, bridge.toggle, and i18n.get', async () => {
+  const { startBridgeServer } = await import('./remote/bridge-server')
+  const { clearOrcaCliCache, parseBridgeEnableOutput } = await import('./orca-cli')
+  const parsedOut = parseBridgeEnableOutput(
+    '\u001b[32mRemote Bridge Server listening on http://0.0.0.0:47821\u001b[0m\nToken: tok_Alpha12345678\n'
+  )
+  assert.equal(parsedOut.token, 'tok_Alpha12345678')
+  assert.equal(parsedOut.port, 47821)
+
+  const root = await fakeWorktree()
+  const envFile = join(fakeRunnerDir, 'discovery-envs.json')
+  const mockFile = join(fakeRunnerDir, 'setup-mock.json')
+  const serverA = await startBridgeServer({ bind: '127.0.0.1', port: 0, token: 'tok-host-A-1234' })
+  const serverB = await startBridgeServer({ bind: '127.0.0.1', port: 0, token: 'tok-host-B-5678' })
+  const prevEnvs = process.env.ANGEL_MOBILEBRIDGE_ENVIRONMENTS
+  const prevMock = process.env.ANGEL_MOBILEBRIDGE_REMOTE_SETUP_MOCK
+  const prevDisableCli = process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI
+  try {
+    process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI = '1'
+    process.env.ANGEL_MOBILEBRIDGE_ENVIRONMENTS = envFile
+    process.env.ANGEL_MOBILEBRIDGE_REMOTE_SETUP_MOCK = mockFile
+    await writeFile(
+      envFile,
+      JSON.stringify({
+        environments: [
+          { id: 'env-a', name: 'mac-a', host: '127.0.0.1' },
+          { id: 'env-b', name: 'mac-b', host: '127.0.0.1' }
+        ]
+      })
+    )
+    await writeFile(
+      mockFile,
+      JSON.stringify({
+        'env-a': { ok: true, token: 'tok-host-A-1234', port: serverA.port },
+        'env-b': { ok: false, code: 'not_installed', message: 'Angel MobileBridge is not installed on mac-b.' }
+      })
+    )
+    clearOrcaCliCache()
+
+    const host = mockHost({
+      results: {
+        'workspace.readContext': { workspaceId: 'ws-1', branch: 'main', displayName: 'local-app', terminals: [] },
+        'workspace.list': {
+          workspaces: [{ id: 'ws-1', kind: 'worktree', name: 'local-app', path: root, branch: 'main', hostId: 'local' }],
+          truncated: false
+        }
+      },
+      settings: {
+        'remote.bridgePort': serverA.port,
+        'remote.sshFallback': false,
+        'bridge.server.bind': '127.0.0.1',
+        'bridge.server.port': 0
+      }
+    })
+    const worker = await mountWorker(main, { host, events: ['workspace.changed'] })
+
+    // i18n.get syncs with Orca's 11 languages.
+    const zh = await worker.request('i18n.get', { locale: 'zh-CN' })
+    assert.equal(zh.lang, 'zh')
+    assert.equal(zh.dict['bridge.title'], '远程桥接')
+    const ja = await worker.request('i18n.get', { locale: 'ja-JP' })
+    assert.equal(ja.lang, 'ja')
+    assert.equal(ja.dict['preview.title'], 'デバイスプレビュー')
+
+    // Both paired remote Macs surface as unconfigured and not dismissed.
+    let s = await worker.request('state.get')
+    assert.equal(s.pairedHosts?.length, 2)
+    assert.deepEqual(
+      s.pairedHosts?.map((h) => [h.id, h.configured, h.dismissed]),
+      [
+        ['env-a', false, false],
+        ['env-b', false, false]
+      ]
+    )
+
+    // Dismissing env-b hides ONLY env-b; env-a remains pending.
+    s = await worker.request('remote.dismissSetup', { envId: 'env-b' })
+    assert.deepEqual(
+      s.pairedHosts?.map((h) => [h.id, h.configured, h.dismissed]),
+      [
+        ['env-a', false, false],
+        ['env-b', false, true]
+      ]
+    )
+
+    // Auto-setup on env-a saves its per-host token and connects cleanly.
+    const setupA = await worker.request('remote.autoSetup', { envId: 'env-a' })
+    assert.equal(setupA.ok, true)
+    assert.equal(setupA.connected, true)
+    assert.equal(setupA.state.pairedHosts?.find((h) => h.id === 'env-a')?.configured, true)
+
+    // Auto-setup on env-b when plugin is not installed returns structured `not_installed`.
+    const setupBNotInstalled = await worker.request('remote.autoSetup', { envId: 'env-b' })
+    assert.equal(setupBNotInstalled.ok, false)
+    assert.equal(setupBNotInstalled.code, 'not_installed')
+
+    // Adding a newly paired 3rd Mac (env-c) later still triggers discovery as unconfigured & not dismissed!
+    await writeFile(
+      envFile,
+      JSON.stringify({
+        environments: [
+          { id: 'env-a', name: 'mac-a', host: '127.0.0.1' },
+          { id: 'env-b', name: 'mac-b', host: '127.0.0.1' },
+          { id: 'env-c', name: 'mac-c', host: '127.0.0.1' }
+        ]
+      })
+    )
+    await writeFile(
+      mockFile,
+      JSON.stringify({
+        'env-a': { ok: true, token: 'tok-host-A-1234', port: serverA.port },
+        'env-c': { ok: true, token: 'tok-host-B-5678', port: serverB.port }
+      })
+    )
+    clearOrcaCliCache()
+    s = await worker.request('state.get')
+    const hostC = s.pairedHosts?.find((h) => h.id === 'env-c')
+    assert.equal(hostC?.configured, false)
+    assert.equal(hostC?.dismissed, false)
+
+    // Auto-setting up env-c stores its own token & custom port URL without clobbering env-a's token!
+    const setupC = await worker.request('remote.autoSetup', { envId: 'env-c' })
+    assert.equal(setupC.ok, true)
+    assert.equal(setupC.connected, true)
+    const savedHosts = JSON.parse(String(host.data().settings['remote.hosts'] || '{}'))
+    assert.equal(savedHosts['env-a']?.bridgeToken, 'tok-host-A-1234')
+    assert.equal(savedHosts['env-c']?.bridgeToken, 'tok-host-B-5678')
+    assert.equal(savedHosts['env-c']?.bridgeUrl, `http://127.0.0.1:${serverB.port}`)
+
+    // bridge.toggle enables and disables this Mac's local Bridge Server and exposes token/status.
+    s = await worker.request('bridge.toggle', { enabled: true })
+    assert.equal(s.bridgeServer?.enabled, true)
+    assert.equal(s.bridgeServer?.listening, true)
+    assert.ok((s.bridgeServer?.token ?? '').length >= 16)
+    const bs = await worker.request('bridge.status', {})
+    assert.equal(bs.listening, true)
+    assert.equal(bs.token, s.bridgeServer?.token)
+
+    s = await worker.request('bridge.toggle', { enabled: false })
+    assert.equal(s.bridgeServer?.enabled, false)
+    assert.equal(s.bridgeServer?.listening, false)
+
+    await worker.deactivate()
+  } finally {
+    await serverA.close()
+    await serverB.close()
+    clearOrcaCliCache()
+    if (prevEnvs === undefined) delete process.env.ANGEL_MOBILEBRIDGE_ENVIRONMENTS
+    else process.env.ANGEL_MOBILEBRIDGE_ENVIRONMENTS = prevEnvs
+    if (prevMock === undefined) delete process.env.ANGEL_MOBILEBRIDGE_REMOTE_SETUP_MOCK
+    else process.env.ANGEL_MOBILEBRIDGE_REMOTE_SETUP_MOCK = prevMock
+    if (prevDisableCli === undefined) delete process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI
+    else process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI = prevDisableCli
+    await rm(root, { recursive: true, force: true })
+  }
+})

@@ -796,6 +796,66 @@
   .link-btn { color: var(--accent); font-size: 12px; font-weight: 500; padding: 0 6px; height: 28px; border-radius: 6px; }
   .link-btn:hover { background: rgba(10, 132, 255, 0.10); }
 
+  /* Remote Discovery & Remote Bridge card additions */
+  .bridge-head-right {
+    display: inline-flex; align-items: center; gap: 7px; margin-left: auto; margin-right: 8px;
+    font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums;
+  }
+  .bridge-section-label {
+    font-size: 11.5px; font-weight: 500; line-height: 1.2;
+    color: var(--ink-3);
+  }
+  .bridge-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    min-height: 28px;
+  }
+  .bridge-host-list {
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .bridge-host-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 10px; border-radius: 10px;
+    background: var(--surface-subtle);
+    box-shadow: inset 0 0 0 0.5px var(--line);
+  }
+  .bridge-host-meta {
+    display: flex; flex-direction: column; gap: 1px; min-width: 0;
+  }
+  .bridge-host-name {
+    font-size: 12.5px; font-weight: 500; color: var(--ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .bridge-host-sub {
+    font-size: 11px; color: var(--ink-3);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .bridge-token-row {
+    display: flex; align-items: center; gap: 6px; min-width: 0;
+  }
+  .bridge-token-box {
+    flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: 8px;
+    display: flex; align-items: center;
+    background: rgba(0, 0, 0, 0.24);
+    box-shadow: inset 0 0 0 0.5px var(--line);
+    font: 11.5px/1 var(--mono); color: var(--ink-2);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    user-select: text; -webkit-user-select: text;
+  }
+  html.light .bridge-token-box { background: #f4f4f6; }
+  .btn-xs {
+    height: 28px; padding: 0 10px; border-radius: 7px;
+    font-size: 11.5px; font-weight: 500; line-height: 1;
+  }
+  .setup-feedback {
+    font-size: 11.5px; line-height: 1.45; color: var(--ok);
+    overflow-wrap: anywhere;
+  }
+  .setup-feedback.warn { color: var(--warn); }
+  .setup-feedback.err { color: var(--danger); }
+  .hint-text {
+    font-size: 11.5px; line-height: 1.45; color: var(--ink-3);
+  }
+
   /* Loading skeleton */
   .skel {
     height: 132px; border-radius: 16px;
@@ -844,6 +904,60 @@ let schemesKey = null;
 let hostKey = null;
 let tokenDraft = '';
 let overrideDraft = '';
+let bridgeOpen = readPref('bridgeOpen', false);
+let bridgeTokenVisible = false;
+let bridgeCopied = false;
+let setupFeedback = {};
+
+// ── 11-language i18n synced with window.orca.locale ───────────────────────────────────────────
+let i18nDict = {};
+let i18nLang = 'en';
+
+function t(key, vars, fallback) {
+  let s = i18nDict[key] || fallback || key;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      s = s.split('{' + k + '}').join(String(v ?? ''));
+    }
+  }
+  return s;
+}
+
+async function initI18n() {
+  try {
+    const rawLocale = (window.orca && window.orca.locale) || navigator.language || 'en';
+    const res = await window.orca.plugin.request('i18n.get', { locale: rawLocale }, { timeoutMs: 5000 });
+    if (res && res.dict) {
+      i18nDict = res.dict;
+      i18nLang = res.lang || 'en';
+      document.documentElement.lang = i18nLang === 'zh' ? 'zh-CN' : i18nLang;
+    }
+  } catch {
+    // Fall back to English defaults cleanly.
+  }
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function readPref(key, fallback) {
   try {
@@ -877,7 +991,9 @@ const ICO = {
   folder: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.25 4.5A1.5 1.5 0 0 1 3.75 3h2.6l1.3 1.5h4.6a1.5 1.5 0 0 1 1.5 1.5v5.5a1.5 1.5 0 0 1-1.5 1.5h-8.5a1.5 1.5 0 0 1-1.5-1.5v-7Z"/></svg>',
   sparkle: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.25 9.4 6.6 13.75 8 9.4 9.4 8 13.75 6.6 9.4 2.25 8 6.6 6.6 8 2.25Z"/></svg>',
   doc: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M4.25 2.25h5l3 3v8.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-10.5a1 1 0 0 1 1-1Z"/><path d="M9 2.25v3.25h3.25"/><path d="M5.75 8.5h4.5M5.75 11h3"/></svg>',
-  rocket: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 6.5 6.5 9.5"/><path d="M13.5 2.5c-3.5 0-6.2 1.2-8 3L3 6.2 4.8 8 8 11.2 9.8 13l.7-2.5c1.8-1.8 3-4.5 3-8Z"/><path d="M3.25 10.5c-.9.5-1.25 1.75-1.25 3 1.25 0 2.5-.35 3-1.25"/></svg>'
+  rocket: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 6.5 6.5 9.5"/><path d="M13.5 2.5c-3.5 0-6.2 1.2-8 3L3 6.2 4.8 8 8 11.2 9.8 13l.7-2.5c1.8-1.8 3-4.5 3-8Z"/><path d="M3.25 10.5c-.9.5-1.25 1.75-1.25 3 1.25 0 2.5-.35 3-1.25"/></svg>',
+  copy: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3.5 10.5h-.75a1.25 1.25 0 0 1-1.25-1.25v-6.5A1.25 1.25 0 0 1 2.75 1.5h6.5a1.25 1.25 0 0 1 1.25 1.25v.75"/></svg>',
+  bridge: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M2.25 10.5c1.3-3.2 3.3-4.75 5.75-4.75s4.45 1.55 5.75 4.75"/><path d="M2 10.5h12"/><path d="M5 10.5v2.25M11 10.5v2.25"/></svg>'
 };
 
 function esc(s) {
@@ -938,14 +1054,26 @@ function progressOf(run) {
 function stepLabel(phase) {
   const steps = ['preparing', 'building', 'installing', 'launching'];
   const idx = steps.indexOf(phase);
-  return idx < 0 ? '' : 'Step ' + (idx + 1) + ' of ' + steps.length;
+  return idx < 0 ? '' : t('step.of', { step: idx + 1, total: steps.length }, 'Step ' + (idx + 1) + ' of ' + steps.length);
 }
 
-const PHASE_LABEL = {
-  idle: 'Idle', preparing: 'Preparing', building: 'Building', installing: 'Installing',
-  launching: 'Launching', running: 'Running', exited: 'Exited', stopped: 'Stopped',
-  failed: 'Failed', crashed: 'Crashed'
-};
+function phaseLabel(phase) {
+  const defaults = {
+    idle: 'Idle', preparing: 'Preparing', building: 'Building', installing: 'Installing',
+    launching: 'Launching', running: 'Running', exited: 'Exited', stopped: 'Stopped',
+    failed: 'Failed', crashed: 'Crashed'
+  };
+  return t('phase.' + phase, null, defaults[phase] || phase);
+}
+
+function localizeUnavailableReason(reason) {
+  if (!reason) return t('dev.offline', null, 'Offline');
+  if (reason === 'Enable Developer Mode') return t('dev.enableDevMode', null, reason);
+  if (reason === 'Trust this Mac') return t('dev.trustMac', null, reason);
+  if (reason === 'Allow USB debugging') return t('dev.allowUsbDebugging', null, reason);
+  if (reason === 'Offline') return t('dev.offline', null, reason);
+  return reason;
+}
 
 function dotClass(phase) {
   if (phase === 'running') return 'running';
@@ -967,10 +1095,10 @@ function isMacScheme(scheme) {
 }
 
 function schemeKindLabel(scheme, platform, isApp) {
-  if (platform === 'android') return isApp ? 'Android App' : 'Library module';
-  if (isMacScheme(scheme)) return isApp ? 'macOS App · desktop only' : 'macOS target';
-  if (inferOsFamily(scheme) === 'tvos') return isApp ? 'tvOS App' : 'tvOS target';
-  return isApp ? 'iOS App' : 'Library / Package';
+  if (platform === 'android') return isApp ? t('target.androidApp', null, 'Android App') : t('target.libraryModule', null, 'Library module');
+  if (isMacScheme(scheme)) return isApp ? t('target.macosApp', null, 'macOS App · desktop only') : t('target.macosTarget', null, 'macOS target');
+  if (inferOsFamily(scheme) === 'tvos') return isApp ? t('target.tvosApp', null, 'tvOS App') : t('target.tvosTarget', null, 'tvOS target');
+  return isApp ? t('target.iosApp', null, 'iOS App') : t('target.libraryPackage', null, 'Library / Package');
 }
 
 function schemeIcon(scheme, platform) {
@@ -996,19 +1124,23 @@ function defaultMobileScheme() {
 }
 
 function deviceSubline(d) {
-  const tr = d.transport === 'cable' ? 'Cable' : 'Wi-Fi';
+  const tr = d.transport === 'cable' ? t('dev.cable', null, 'Cable') : t('dev.wifi', null, 'Wi-Fi');
   if (d.platform === 'android') {
     const os = !d.os || /^API /.test(d.os) ? (d.os || 'Android') : 'Android ' + d.os;
-    if (d.kind === 'device') return d.state === 'connected' ? os + ' · ' + tr : (d.unavailableReason || (d.os === 'unauthorized' ? 'Allow USB debugging' : 'Offline'));
-    return d.state === 'booted' ? os + ' · Running' : os;
+    if (d.kind === 'device') {
+      return d.state === 'connected'
+        ? os + ' · ' + tr
+        : localizeUnavailableReason(d.unavailableReason || (d.os === 'unauthorized' ? 'Allow USB debugging' : 'Offline'));
+    }
+    return d.state === 'booted' ? os + ' · ' + t('dev.running', null, 'Running') : os;
   }
   const fam = d.osFamily === 'tvos' ? 'tvOS' : 'iOS';
   const osLabel = d.os ? fam + ' ' + d.os : fam;
   if (d.kind === 'device') {
     const prefix = d.model && d.model.toLowerCase() !== (d.name || '').toLowerCase() ? d.model + ' · ' + osLabel : osLabel;
-    return d.state === 'connected' ? prefix + ' · ' + tr : prefix + ' · ' + (d.unavailableReason || 'Offline');
+    return d.state === 'connected' ? prefix + ' · ' + tr : prefix + ' · ' + localizeUnavailableReason(d.unavailableReason || 'Offline');
   }
-  return d.state === 'booted' ? osLabel + ' · Booted' : osLabel;
+  return d.state === 'booted' ? osLabel + ' · ' + t('dev.booted', null, 'Booted') : osLabel;
 }
 
 // ── Worker RPC Helpers ────────────────────────────────────────────────────────────────────────
@@ -1142,12 +1274,15 @@ async function sendToAi(key, path) {
     const payload = key && key !== 'focused' ? { key, ...(path ? { path } : {}) } : {};
     const res = await window.orca.plugin.request('ai.fix', payload, { timeoutMs: 40000 });
     if (res && res.sent) {
+      const agent = res.agent || 'AI';
       const label = res.mode === 'launched'
-        ? 'Launched ' + (res.agent || 'AI') + ' to fix this'
-        : 'Sent to ' + (res.agent || 'AI') + (res.title ? ' · ' + res.title : '');
+        ? t('ai.launched', { agent }, 'Launched ' + agent + ' to fix this')
+        : res.title
+          ? t('ai.sentWithTitle', { agent, title: res.title }, 'Sent to ' + agent + ' · ' + res.title)
+          : t('ai.sent', { agent }, 'Sent to ' + agent);
       aiFeedback[key || 'focused'] = { tone: 'ok', text: label };
     } else {
-      aiFeedback[key || 'focused'] = { tone: 'err', text: (res && res.message) || 'Could not reach AI agent' };
+      aiFeedback[key || 'focused'] = { tone: 'err', text: (res && res.message) || t('ai.unreachable', null, 'Could not reach AI agent') };
     }
   } catch (e) {
     aiFeedback[key || 'focused'] = { tone: 'err', text: (e && e.message) || String(e) };
@@ -1171,7 +1306,7 @@ async function toggleInlineLog(key, path, kind, forceReload) {
     if (res && res.ok) {
       inlineLogs[key] = { open: true, loading: false, content: res.content || '', error: null };
     } else {
-      inlineLogs[key] = { open: true, loading: false, content: '', error: (res && res.error) || 'Log unavailable' };
+      inlineLogs[key] = { open: true, loading: false, content: '', error: (res && res.error) || t('log.unavailable', null, 'Log unavailable') };
     }
   } catch (e) {
     inlineLogs[key] = { open: true, loading: false, content: '', error: (e && e.message) || String(e) };
@@ -1210,7 +1345,7 @@ function renderInlineLogPanel(key, path, kind) {
   const entry = inlineLogs[key];
   if (!entry || !entry.open) return '';
   const body = entry.loading && !entry.content
-    ? '<span class="log-muted">Loading log…</span>'
+    ? '<span class="log-muted">' + esc(t('log.loading', null, 'Loading log…')) + '</span>'
     : entry.error
       ? '<span class="log-err">' + esc(entry.error) + '</span>'
       : renderLogLinesHtml(entry.content || '');
@@ -1220,12 +1355,12 @@ function renderInlineLogPanel(key, path, kind) {
       <div class="live-log-head">
         <button type="button" class="live-log-toggle" data-act="inline-log-close" data-key="${esc(key)}">
           ${ICO.terminal}
-          <span>Console output</span>
+          <span>${esc(t('log.consoleOutput', null, 'Console output'))}</span>
           <span class="live-log-count" data-inline-log-count="${esc(key)}">${esc(count)}</span>
         </button>
         <div class="live-log-actions">
-          <button type="button" class="live-log-mini" data-act="inline-log-reload" data-key="${esc(key)}" data-path="${esc(path || '')}" data-kind="${esc(kind || 'out')}" title="Refresh log">${ICO.refresh}</button>
-          <button type="button" class="live-log-mini" data-act="inline-log-close" data-key="${esc(key)}" title="Hide">
+          <button type="button" class="live-log-mini" data-act="inline-log-reload" data-key="${esc(key)}" data-path="${esc(path || '')}" data-kind="${esc(kind || 'out')}" title="${esc(t('log.refresh', null, 'Refresh log'))}">${ICO.refresh}</button>
+          <button type="button" class="live-log-mini" data-act="inline-log-close" data-key="${esc(key)}" title="${esc(t('log.hide', null, 'Hide'))}">
             <svg class="live-log-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 6.25 3.5 3.5 3.5-3.5"/></svg>
           </button>
         </div>
@@ -1236,7 +1371,7 @@ function renderInlineLogPanel(key, path, kind) {
 }
 
 function renderLogLinesHtml(text) {
-  if (!text) return '<span class="log-muted">Waiting for build output…</span>';
+  if (!text) return '<span class="log-muted">' + esc(t('log.waiting', null, 'Waiting for build output…')) + '</span>';
   return text.split('\n').map((line) => {
     const safe = esc(line);
     if (/^(▸|\*\* BUILD )/.test(line)) return '<span class="log-step">' + safe + '</span>';
@@ -1249,7 +1384,7 @@ function renderLogLinesHtml(text) {
 function logLineCountLabel(text) {
   if (!text) return '';
   const n = text.split('\n').length;
-  return n === 1 ? '1 line' : n + ' lines';
+  return n === 1 ? t('log.oneLine', null, '1 line') : t('log.manyLines', { count: n }, n + ' lines');
 }
 
 function renderLiveLogBox(key, liveLog, terminalActionHtml) {
@@ -1259,12 +1394,12 @@ function renderLiveLogBox(key, liveLog, terminalActionHtml) {
       <div class="live-log-head">
         <button type="button" class="live-log-toggle" data-act="toggle-live-log">
           ${ICO.terminal}
-          <span>Build output</span>
+          <span>${esc(t('log.buildOutput', null, 'Build output'))}</span>
           <span class="live-log-count" data-live-log-count="${esc(key)}">${esc(count)}</span>
         </button>
         <div class="live-log-actions">
           ${terminalActionHtml || ''}
-          <button type="button" class="live-log-mini" data-act="toggle-live-log" title="${liveLogOpen ? 'Collapse build log' : 'Expand build log'}">
+          <button type="button" class="live-log-mini" data-act="toggle-live-log" title="${esc(liveLogOpen ? t('log.collapse', null, 'Collapse build log') : t('log.expand', null, 'Expand build log'))}">
             <svg class="live-log-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 6.25 3.5 3.5 3.5-3.5"/></svg>
           </button>
         </div>
@@ -1292,8 +1427,8 @@ function renderOtherRuns(s) {
     const isRemote = Boolean(ws.environment);
     const errPrimary = r.errors && r.errors[0]
       ? (r.errors[0].endsWith(':') && r.errors[1] ? r.errors[0] + '\n' + r.errors[1] : r.errors[0])
-      : (r.message || 'Build failed');
-    const errRaw = r.phase === 'crashed' ? (r.crashTitle || 'Crashed') : errPrimary;
+      : (r.message || t('alert.buildFailed', null, 'Build failed'));
+    const errRaw = r.phase === 'crashed' ? (r.crashTitle || phaseLabel('crashed')) : errPrimary;
     const errShort = shortenPaths(errRaw, ws.path);
     const hasLog = Boolean(r.phase === 'crashed' ? r.crashPath : r.logPath);
     const aiBusy = busy === 'ai:' + key;
@@ -1311,15 +1446,15 @@ function renderOtherRuns(s) {
           </div>
           <div class="status">
             <span class="status-dot ${dotClass(r.phase)}"></span>
-            <span>${esc(PHASE_LABEL[r.phase] || r.phase)}</span>
+            <span>${esc(phaseLabel(r.phase))}</span>
             ${dur ? `<span class="status-sep">·</span><span class="status-time" data-dur="${r.startedAt}">${esc(dur)}</span>` : ''}
           </div>
         </div>
 
         <div class="kv-list">
-          ${r.destinationName ? `<div class="kv-row"><span class="kv-key">Device</span><span class="kv-val">${esc(r.destinationName)}</span></div>` : ''}
-          <div class="kv-row"><span class="kv-key">Worktree</span><span class="kv-val mono">${esc(ws.branch || ws.name)}</span></div>
-          ${ws.environment ? `<div class="kv-row"><span class="kv-key">Host</span><span class="kv-val">${esc(ws.environment.name)}</span></div>` : ''}
+          ${r.destinationName ? `<div class="kv-row"><span class="kv-key">${esc(t('kv.device', null, 'Device'))}</span><span class="kv-val">${esc(r.destinationName)}</span></div>` : ''}
+          <div class="kv-row"><span class="kv-key">${esc(t('kv.worktree', null, 'Worktree'))}</span><span class="kv-val mono">${esc(ws.branch || ws.name)}</span></div>
+          ${ws.environment ? `<div class="kv-row"><span class="kv-key">${esc(t('kv.host', null, 'Host'))}</span><span class="kv-val">${esc(ws.environment.name)}</span></div>` : ''}
         </div>
 
         ${active ? `
@@ -1342,17 +1477,17 @@ function renderOtherRuns(s) {
 
         <div class="actions-row">
           ${isErr ? `
-            <button type="button" class="btn btn-primary" data-act="other-ai-fix" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.sparkle}<span>${aiBusy ? 'Sending…' : 'Fix with AI'}</span></button>
-            ${hasLog ? `<button type="button" class="btn btn-secondary" data-act="other-open-log" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.doc}<span>${r.phase === 'crashed' ? 'Crash report' : 'Open log'}</span></button>` : ''}
-            ${!isRemote && s.canNavigate ? `<button type="button" class="btn btn-ghost" data-act="other-ws" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.branch}<span>Worktree</span></button>` : ''}
+            <button type="button" class="btn btn-primary" data-act="other-ai-fix" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.sparkle}<span>${esc(aiBusy ? t('btn.sending', null, 'Sending…') : t('btn.fixWithAi', null, 'Fix with AI'))}</span></button>
+            ${hasLog ? `<button type="button" class="btn btn-secondary" data-act="other-open-log" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.doc}<span>${esc(r.phase === 'crashed' ? t('btn.crashReport', null, 'Crash report') : t('btn.openLog', null, 'Open log'))}</span></button>` : ''}
+            ${!isRemote && s.canNavigate ? `<button type="button" class="btn btn-ghost" data-act="other-ws" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.branch}<span>${esc(t('btn.worktree', null, 'Worktree'))}</span></button>` : ''}
           ` : `
-            ${canPrev ? `<button type="button" class="btn btn-primary" data-act="other-preview" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.preview}<span>Preview</span></button>` : ''}
-            ${!active && (isRemote || !canPrev) ? `<button type="button" class="btn ${!canPrev ? 'btn-primary' : 'btn-secondary'}" data-act="other-logs" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.terminal}<span>${logPanelOpen ? 'Hide logs' : 'Logs'}</span></button>` : ''}
+            ${canPrev ? `<button type="button" class="btn btn-primary" data-act="other-preview" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.preview}<span>${esc(t('btn.preview', null, 'Preview'))}</span></button>` : ''}
+            ${!active && (isRemote || !canPrev) ? `<button type="button" class="btn ${!canPrev ? 'btn-primary' : 'btn-secondary'}" data-act="other-logs" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.terminal}<span>${esc(logPanelOpen ? t('btn.hideLogs', null, 'Hide logs') : t('btn.logs', null, 'Logs'))}</span></button>` : ''}
             ${!isRemote ? `
-              ${s.canNavigate && r.terminalId ? `<button type="button" class="btn btn-secondary" data-act="other-term" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.terminal}<span>Terminal</span></button>` : ''}
-              ${s.canNavigate ? `<button type="button" class="btn btn-ghost" data-act="other-ws" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.branch}<span>Worktree</span></button>` : ''}
+              ${s.canNavigate && r.terminalId ? `<button type="button" class="btn btn-secondary" data-act="other-term" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.terminal}<span>${esc(t('btn.terminal', null, 'Terminal'))}</span></button>` : ''}
+              ${s.canNavigate ? `<button type="button" class="btn btn-ghost" data-act="other-ws" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.branch}<span>${esc(t('btn.worktree', null, 'Worktree'))}</span></button>` : ''}
             ` : ''}
-            ${live ? `<button type="button" class="btn btn-danger-quiet actions-end" data-act="other-stop" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.stop}<span>Stop</span></button>` : ''}
+            ${live ? `<button type="button" class="btn btn-danger-quiet actions-end" data-act="other-stop" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.stop}<span>${esc(t('btn.stop', null, 'Stop'))}</span></button>` : ''}
           `}
         </div>
       </div>
@@ -1362,7 +1497,7 @@ function renderOtherRuns(s) {
   return `
     <section class="section">
       <div class="eyebrow-row">
-        <span class="eyebrow">Active Runs <span class="eyebrow-count">${s.otherRuns.length}</span></span>
+        <span class="eyebrow">${esc(t('section.activeRuns', null, 'Active Runs'))} <span class="eyebrow-count">${s.otherRuns.length}</span></span>
       </div>
       ${cards}
     </section>
@@ -1392,8 +1527,14 @@ function renderLaunchCard(s) {
           : '';
   const dest = s.config.destination;
   const devObj = (devices || []).find((d) => dest && d.udid === dest.udid);
-  const shortDest = dest ? dest.name.replace(/^.*?[’']s\s+/, '') : 'Automatic';
-  const destHint = !dest ? '' : devObj && devObj.kind === 'device' ? (devObj.state === 'connected' ? (devObj.transport === 'cable' ? 'Cable' : 'Wi-Fi') : (devObj.unavailableReason || 'Offline')) : devObj && devObj.state === 'booted' ? (platform === 'android' ? 'Running' : 'Booted') : '';
+  const shortDest = dest ? dest.name.replace(/^.*?[’']s\s+/, '') : t('picker.automatic', null, 'Automatic');
+  const destHint = !dest
+    ? ''
+    : devObj && devObj.kind === 'device'
+      ? (devObj.state === 'connected' ? (devObj.transport === 'cable' ? t('dev.cable', null, 'Cable') : t('dev.wifi', null, 'Wi-Fi')) : localizeUnavailableReason(devObj.unavailableReason || 'Offline'))
+      : devObj && devObj.state === 'booted'
+        ? (platform === 'android' ? t('dev.running', null, 'Running') : t('dev.booted', null, 'Booted'))
+        : '';
   const icon = deviceSvg(dest && dest.name, platform, dest && dest.osFamily, devObj && devObj.deviceType);
   const dur = run.phase === 'running' && run.startedAt ? formatDuration(run.startedAt) : '';
   const prog = active ? progressOf(run) : 0;
@@ -1421,7 +1562,7 @@ function renderLaunchCard(s) {
           <div class="title-line">
             ${canSwitchTarget ? `
               <div class="target-wrap">
-                <button type="button" class="target-btn${targetPickerOpen ? ' open' : ''}" data-act="toggle-target-picker" aria-haspopup="listbox" aria-expanded="${targetPickerOpen ? 'true' : 'false'}" title="Switch target / scheme">
+                <button type="button" class="target-btn${targetPickerOpen ? ' open' : ''}" data-act="toggle-target-picker" aria-haspopup="listbox" aria-expanded="${targetPickerOpen ? 'true' : 'false'}" title="${esc(t('target.switchTip', null, 'Switch target / scheme'))}">
                   <span class="target-btn-label">${esc(title)}</span>
                   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 6.25 3.5 3.5 3.5-3.5"/></svg>
                 </button>
@@ -1430,12 +1571,12 @@ function renderLaunchCard(s) {
             ` : `<h1 class="card-title">${esc(title)}</h1>`}
             ${targetOsTag ? `<span class="platform-tag">${esc(targetOsTag)}</span>` : ''}
             <div class="config-wrap">
-              <button type="button" class="config-chip${isRel ? ' is-release' : ''}${configMenuOpen ? ' open' : ''}" data-act="toggle-config-menu" aria-haspopup="listbox" aria-expanded="${configMenuOpen ? 'true' : 'false'}" title="Switch build configuration" ${busy ? 'disabled' : ''}>
+              <button type="button" class="config-chip${isRel ? ' is-release' : ''}${configMenuOpen ? ' open' : ''}" data-act="toggle-config-menu" aria-haspopup="listbox" aria-expanded="${configMenuOpen ? 'true' : 'false'}" title="${esc(t('config.switchTip', null, 'Switch build configuration'))}" ${busy ? 'disabled' : ''}>
                 <span>${esc(curCfg)}</span>
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 6.25 3.5 3.5 3.5-3.5"/></svg>
               </button>
               ${configMenuOpen ? `
-                <div class="config-menu" role="listbox" aria-label="Build configuration">
+                <div class="config-menu" role="listbox" aria-label="${esc(t('config.ariaLabel', null, 'Build configuration'))}">
                   ${cfgs.map((c) => {
                     const sel = c === curCfg;
                     return `
@@ -1452,7 +1593,7 @@ function renderLaunchCard(s) {
         </div>
         <div class="status">
           <span class="status-dot ${dotClass(run.phase)}"></span>
-          <span>${esc(PHASE_LABEL[run.phase] || run.phase)}</span>
+          <span>${esc(phaseLabel(run.phase))}</span>
           ${dur ? `<span class="status-sep">·</span><span class="status-time" data-dur="${run.startedAt}">${esc(dur)}</span>` : ''}
         </div>
       </div>
@@ -1466,10 +1607,10 @@ function renderLaunchCard(s) {
           ${ICO.chevron}
         </button>
         ${live ? `
-          <button type="button" class="icon-btn primary run-icon-btn" data-act="run" title="Relaunch (⌥⌘R)" ${busy ? 'disabled' : ''}>${ICO.refresh}</button>
-          <button type="button" class="icon-btn danger run-icon-btn" data-act="stop" title="Stop" ${busy ? 'disabled' : ''}>${ICO.stop}</button>
+          <button type="button" class="icon-btn primary run-icon-btn" data-act="run" title="${esc(t('btn.relaunch', null, 'Relaunch (⌥⌘R)'))}" ${busy ? 'disabled' : ''}>${ICO.refresh}</button>
+          <button type="button" class="icon-btn danger run-icon-btn" data-act="stop" title="${esc(t('btn.stop', null, 'Stop'))}" ${busy ? 'disabled' : ''}>${ICO.stop}</button>
         ` : `
-          <button type="button" class="btn ${run.phase === 'failed' || run.phase === 'crashed' ? 'btn-secondary' : 'btn-primary'} run-btn" data-act="run" ${busy ? 'disabled' : ''}>${ICO.play}<span>Run</span><span class="kbd">⌥⌘R</span></button>
+          <button type="button" class="btn ${run.phase === 'failed' || run.phase === 'crashed' ? 'btn-secondary' : 'btn-primary'} run-btn" data-act="run" ${busy ? 'disabled' : ''}>${ICO.play}<span>${esc(t('btn.run', null, 'Run'))}</span><span class="kbd">⌥⌘R</span></button>
         `}
       </div>
 
@@ -1485,8 +1626,8 @@ function renderLaunchCard(s) {
       ` : ''}
 
       <div class="kv-list">
-        <div class="kv-row"><span class="kv-key">Worktree</span><span class="kv-val mono">${esc((s.workspace && (s.workspace.branch || s.workspace.name)) || '')}</span></div>
-        ${env ? `<div class="kv-row"><span class="kv-key">Host</span><span class="kv-val">${esc(via ? env.name + ' · ' + via : env.name)}</span></div>` : ''}
+        <div class="kv-row"><span class="kv-key">${esc(t('kv.worktree', null, 'Worktree'))}</span><span class="kv-val mono">${esc((s.workspace && (s.workspace.branch || s.workspace.name)) || '')}</span></div>
+        ${env ? `<div class="kv-row"><span class="kv-key">${esc(t('kv.host', null, 'Host'))}</span><span class="kv-val">${esc(via ? env.name + ' · ' + via : env.name)}</span></div>` : ''}
       </div>
 
       ${!active && run.phase === 'running' ? renderInlineLogPanel(wsKey(s.workspace), s.workspace.path, 'out') : ''}
@@ -1496,10 +1637,10 @@ function renderLaunchCard(s) {
       ${canPrev || previewLink || (!env && s.canNavigate && run.terminalId && live) || run.phase === 'running' ? `
         <div class="hairline"></div>
         <div class="actions-row">
-          ${canPrev ? `<button type="button" class="btn ${run.phase === 'running' ? 'btn-primary' : 'btn-secondary'}" data-act="open-preview" data-udid="${esc(previewTarget.udid)}" ${busy ? 'disabled' : ''}>${ICO.preview}<span>Preview</span></button>` : ''}
-          ${run.phase === 'running' ? `<button type="button" class="btn ${!canPrev ? 'btn-primary' : 'btn-secondary'}" data-act="main-logs" ${busy ? 'disabled' : ''}>${ICO.terminal}<span>${inlineLogs[wsKey(s.workspace)] && inlineLogs[wsKey(s.workspace)].open ? 'Hide logs' : 'Logs'}</span></button>` : ''}
-          ${!env && s.canNavigate && run.terminalId && live ? `<button type="button" class="btn btn-secondary" data-act="open-terminal" ${busy ? 'disabled' : ''}>${ICO.terminal}<span>Terminal</span></button>` : ''}
-          ${previewLink ? `<button type="button" class="link-btn" data-act="open-browser">Open in Browser</button>` : ''}
+          ${canPrev ? `<button type="button" class="btn ${run.phase === 'running' ? 'btn-primary' : 'btn-secondary'}" data-act="open-preview" data-udid="${esc(previewTarget.udid)}" ${busy ? 'disabled' : ''}>${ICO.preview}<span>${esc(t('btn.preview', null, 'Preview'))}</span></button>` : ''}
+          ${run.phase === 'running' ? `<button type="button" class="btn ${!canPrev ? 'btn-primary' : 'btn-secondary'}" data-act="main-logs" ${busy ? 'disabled' : ''}>${ICO.terminal}<span>${esc(inlineLogs[wsKey(s.workspace)] && inlineLogs[wsKey(s.workspace)].open ? t('btn.hideLogs', null, 'Hide logs') : t('btn.logs', null, 'Logs'))}</span></button>` : ''}
+          ${!env && s.canNavigate && run.terminalId && live ? `<button type="button" class="btn btn-secondary" data-act="open-terminal" ${busy ? 'disabled' : ''}>${ICO.terminal}<span>${esc(t('btn.terminal', null, 'Terminal'))}</span></button>` : ''}
+          ${previewLink ? `<button type="button" class="link-btn" data-act="open-browser">${esc(t('btn.openInBrowser', null, 'Open in Browser'))}</button>` : ''}
         </div>
       ` : ''}
     </div>
@@ -1515,14 +1656,15 @@ function renderTargetMenu(s) {
   const others = all.filter((sc) => !apps.includes(sc));
   const shown = showAllSchemes ? [...apps, ...others] : apps;
 
+  const targetHeading = platform === 'android' ? t('target.modules', null, 'Modules') : t('target.targets', null, 'Targets');
   return `
-    <div class="target-menu" role="listbox" aria-label="${platform === 'android' ? 'Modules' : 'Targets'}">
+    <div class="target-menu" role="listbox" aria-label="${esc(targetHeading)}">
       <div class="target-menu-head">
-        <span class="target-menu-title">${platform === 'android' ? 'Modules' : 'Targets'} · ${apps.length}</span>
-        <button type="button" class="target-menu-refresh" data-act="reload-schemes" title="Reload targets" ${busy ? 'disabled' : ''}>${ICO.refresh}</button>
+        <span class="target-menu-title">${esc(targetHeading)} · ${apps.length}</span>
+        <button type="button" class="target-menu-refresh" data-act="reload-schemes" title="${esc(t('target.reloadTip', null, 'Reload targets'))}" ${busy ? 'disabled' : ''}>${ICO.refresh}</button>
       </div>
       ${schemesError ? `<div class="err-text" style="color:var(--warn);padding:4px 8px">${esc(schemesError)}</div>` : ''}
-      ${schemes === null ? `<div class="target-menu-empty">Loading targets…</div>` : shown.length > 0 ? `
+      ${schemes === null ? `<div class="target-menu-empty">${esc(t('target.loading', null, 'Loading targets…'))}</div>` : shown.length > 0 ? `
         <div class="target-menu-list">
           ${shown.map((sc) => {
             const sel = sc === currentTarget;
@@ -1542,10 +1684,10 @@ function renderTargetMenu(s) {
             `;
           }).join('')}
         </div>
-      ` : `<div class="target-menu-empty">No targets found in this project.</div>`}
+      ` : `<div class="target-menu-empty">${esc(t('target.none', null, 'No targets found in this project.'))}</div>`}
       ${others.length > 0 ? `
         <div class="target-menu-sep"></div>
-        <button type="button" class="target-menu-foot" data-act="toggle-all-schemes">${showAllSchemes ? 'Hide library schemes' : 'Show ' + others.length + ' other ' + (others.length === 1 ? 'scheme' : 'schemes')}</button>
+        <button type="button" class="target-menu-foot" data-act="toggle-all-schemes">${esc(showAllSchemes ? t('target.hideLibraries', null, 'Hide library schemes') : others.length === 1 ? t('target.showOtherOne', null, 'Show 1 other scheme') : t('target.showOtherMany', { count: others.length }, 'Show ' + others.length + ' other schemes'))}</button>
       ` : ''}
     </div>
   `;
@@ -1569,16 +1711,21 @@ function renderPicker(s) {
   const wtSimName = s.workspace ? s.workspace.name + (wantTv ? ' Apple TV' : ' iPhone') : '';
   const canMakeWtSim = platform === 'ios' && !isMacScheme(targetScheme) && destTab === 'simulators' && sims.length > 0 && !sims.some((d) => d.name === wtSimName);
 
+  const simTabLabel = platform === 'android'
+    ? t('picker.emulators', null, 'Emulators')
+    : wantTv
+      ? t('picker.tvosSimulators', null, 'tvOS Simulators')
+      : t('picker.simulators', null, 'Simulators');
   return `
     <section class="section">
       <div class="seg-row">
         <div class="seg-track" role="tablist">
-          <button type="button" class="seg-btn${destTab === 'simulators' ? ' active' : ''}" data-act="tab" data-tab="simulators">${platform === 'android' ? 'Emulators' : (wantTv ? 'tvOS Simulators' : 'Simulators')}<span class="seg-count">${sims.length}</span></button>
-          <button type="button" class="seg-btn${destTab === 'devices' ? ' active' : ''}" data-act="tab" data-tab="devices">Devices<span class="seg-count">${phys.length}</span></button>
+          <button type="button" class="seg-btn${destTab === 'simulators' ? ' active' : ''}" data-act="tab" data-tab="simulators">${esc(simTabLabel)}<span class="seg-count">${sims.length}</span></button>
+          <button type="button" class="seg-btn${destTab === 'devices' ? ' active' : ''}" data-act="tab" data-tab="devices">${esc(t('picker.devices', null, 'Devices'))}<span class="seg-count">${phys.length}</span></button>
         </div>
         <div style="display:inline-flex;align-items:center;gap:4px">
-          ${platform === 'ios' && (hiddenCount > 0 || showAllDevices) ? `<button type="button" class="link-btn" data-act="toggle-all-devices">${showAllDevices ? (wantTv ? 'tvOS only' : 'iOS only') : 'All (' + allPlat.length + ')'}</button>` : ''}
-          <button type="button" class="icon-btn ghost${devicesLoading ? ' is-spinning' : ''}" data-act="refresh-devices" title="Refresh devices" ${busy || devicesLoading ? 'disabled' : ''}>${ICO.refresh}</button>
+          ${platform === 'ios' && (hiddenCount > 0 || showAllDevices) ? `<button type="button" class="link-btn" data-act="toggle-all-devices">${esc(showAllDevices ? (wantTv ? t('picker.tvosOnly', null, 'tvOS only') : t('picker.iosOnly', null, 'iOS only')) : t('picker.allCount', { count: allPlat.length }, 'All (' + allPlat.length + ')'))}</button>` : ''}
+          <button type="button" class="icon-btn ghost${devicesLoading ? ' is-spinning' : ''}" data-act="refresh-devices" title="${esc(t('picker.refreshTip', null, 'Refresh devices'))}" ${busy || devicesLoading ? 'disabled' : ''}>${ICO.refresh}</button>
         </div>
       </div>
 
@@ -1609,12 +1756,12 @@ function renderPicker(s) {
           }).join('')}
         </div>
       ` : `
-        <div class="footnote">${ICO.folder}<span>${destTab === 'devices' ? (platform === 'android' ? 'Connect a phone via USB debugging or Wi-Fi.' : 'Connect an iPhone or Apple TV by cable or Wi-Fi in Xcode.') : 'No available simulators found.'}</span></div>
+        <div class="footnote">${ICO.folder}<span>${esc(destTab === 'devices' ? (platform === 'android' ? t('picker.emptyAndroidDevices', null, 'Connect a phone via USB debugging or Wi-Fi.') : t('picker.emptyIosDevices', null, 'Connect an iPhone or Apple TV by cable or Wi-Fi in Xcode.')) : t('picker.emptySimulators', null, 'No available simulators found.'))}</span></div>
       `}
 
       ${canMakeWtSim ? `
         <div>
-          <button type="button" class="btn btn-secondary" data-act="create-wt-sim" ${busy ? 'disabled' : ''}>${ICO.plus}<span>Simulator for this worktree</span></button>
+          <button type="button" class="btn btn-secondary" data-act="create-wt-sim" ${busy ? 'disabled' : ''}>${ICO.plus}<span>${esc(t('picker.createWtSim', null, 'Simulator for this worktree'))}</span></button>
         </div>
       ` : ''}
     </section>
@@ -1623,23 +1770,22 @@ function renderPicker(s) {
 
 function renderBuildSettings(s) {
   const android = platformOf(s) === 'android';
-  const proj = s.projects.find((p) => p.path === s.config.project) || s.projects[0];
   const auto = appSchemes[0] || (schemes && schemes[0]);
-  const summary = (s.config.scheme || (auto ? auto + ' (auto)' : 'Auto')) + ' · ' + s.config.configuration;
+  const summary = (s.config.scheme || (auto ? t('build.autoSuffix', { name: auto }, auto + ' (auto)') : t('build.auto', null, 'Auto'))) + ' · ' + s.config.configuration;
   const schemeList = [...(schemes || (s.config.scheme ? [s.config.scheme] : []))].sort((a, b) => Number(appSchemes.includes(b)) - Number(appSchemes.includes(a)));
   const cfgs = availableConfigs(s);
 
   return `
     <div class="disclosure${buildOpen ? ' open' : ''}">
       <button type="button" class="disclosure-head" data-act="toggle-build">
-        <span class="disclosure-title">Build Settings</span>
+        <span class="disclosure-title">${esc(t('build.title', null, 'Build Settings'))}</span>
         <span class="disclosure-summary">${esc(summary)}</span>
         ${ICO.dchevron}
       </button>
       <div class="disclosure-body">
         ${s.projects.length > 1 ? `
           <div class="field">
-            <label class="field-label">Project</label>
+            <label class="field-label">${esc(t('build.project', null, 'Project'))}</label>
             <div class="select-wrap">
               <select data-act="change-project">
                 ${s.projects.map((p) => `<option value="${esc(p.path)}"${p.path === s.config.project ? ' selected' : ''}>${esc((p.platform === 'ios' ? 'iOS · ' : 'Android · ') + p.label)}</option>`).join('')}
@@ -1649,21 +1795,21 @@ function renderBuildSettings(s) {
           </div>
         ` : ''}
         <div class="field">
-          <label class="field-label">${android ? 'Module' : 'Scheme'}</label>
+          <label class="field-label">${esc(android ? t('build.module', null, 'Module') : t('build.scheme', null, 'Scheme'))}</label>
           <div class="field-row">
             <div class="select-wrap">
               <select data-act="change-scheme" ${schemes === null ? 'disabled' : ''}>
-                <option value="">${schemes === null ? 'Reading…' : 'Automatic'}</option>
-                ${schemeList.map((sc) => `<option value="${esc(sc)}"${sc === s.config.scheme ? ' selected' : ''}>${esc(appSchemes.includes(sc) ? sc + ' · app' : sc)}</option>`).join('')}
+                <option value="">${esc(schemes === null ? t('build.reading', null, 'Reading…') : t('picker.automatic', null, 'Automatic'))}</option>
+                ${schemeList.map((sc) => `<option value="${esc(sc)}"${sc === s.config.scheme ? ' selected' : ''}>${esc(appSchemes.includes(sc) ? t('build.appTag', { name: sc }, sc + ' · app') : sc)}</option>`).join('')}
               </select>
               ${ICO.schevron}
             </div>
-            <button type="button" class="icon-btn field-action${schemesLoading ? ' is-spinning' : ''}" data-act="reload-schemes" title="Reload schemes" ${busy || schemesLoading ? 'disabled' : ''}>${ICO.refresh}</button>
+            <button type="button" class="icon-btn field-action${schemesLoading ? ' is-spinning' : ''}" data-act="reload-schemes" title="${esc(t('build.reloadSchemes', null, 'Reload schemes'))}" ${busy || schemesLoading ? 'disabled' : ''}>${ICO.refresh}</button>
           </div>
           ${schemesError ? `<div class="err-text" style="color:var(--warn)">${esc(schemesError)}</div>` : ''}
         </div>
         <div class="field">
-          <label class="field-label">${android ? 'Variant' : 'Configuration'}</label>
+          <label class="field-label">${esc(android ? t('build.variant', null, 'Variant') : t('build.configuration', null, 'Configuration'))}</label>
           <div class="select-wrap">
             <select data-act="change-config">
               ${cfgs.map((c) => `<option value="${esc(c)}"${c === s.config.configuration ? ' selected' : ''}>${esc(c)}</option>`).join('')}
@@ -1685,10 +1831,10 @@ function renderAlerts(s) {
     const suggestions = mobileApps.length ? mobileApps : appSchemes;
     parts.push(`
       <div class="notice warn">
-        <div class="notice-title">${esc(s.config.scheme)} doesn't build an app</div>
-        <div style="color:var(--ink-2)">It looks like a library or package target, so there is nothing to install.</div>
+        <div class="notice-title">${esc(t('alert.notAppTitle', { scheme: s.config.scheme }, s.config.scheme + " doesn't build an app"))}</div>
+        <div style="color:var(--ink-2)">${esc(t('alert.notAppDesc', null, 'It looks like a library or package target, so there is nothing to install.'))}</div>
         <div class="actions-row">
-          ${suggestions.slice(0, 3).map((a) => `<button type="button" class="btn btn-secondary" data-act="use-scheme" data-scheme="${esc(a)}">${ICO.check}<span>Use ${esc(a)}</span></button>`).join('')}
+          ${suggestions.slice(0, 3).map((a) => `<button type="button" class="btn btn-secondary" data-act="use-scheme" data-scheme="${esc(a)}">${ICO.check}<span>${esc(t('alert.useScheme', { scheme: a }, 'Use ' + a))}</span></button>`).join('')}
         </div>
       </div>
     `);
@@ -1696,11 +1842,11 @@ function renderAlerts(s) {
     const mobileApps = appSchemes.filter((a) => !isMacScheme(a));
     parts.push(`
       <div class="notice warn">
-        <div class="notice-title">${esc(scheme)} is a macOS target</div>
-        <div style="color:var(--ink-2)">Angel MobileBridge builds and previews iOS, tvOS, and Android targets. Switch to a mobile target to run on a simulator.</div>
+        <div class="notice-title">${esc(t('alert.macTargetTitle', { scheme }, scheme + ' is a macOS target'))}</div>
+        <div style="color:var(--ink-2)">${esc(t('alert.macTargetDesc', null, 'Angel MobileBridge builds and previews iOS, tvOS, and Android targets. Switch to a mobile target to run on a simulator.'))}</div>
         ${mobileApps.length ? `
           <div class="actions-row">
-            ${mobileApps.slice(0, 3).map((a) => `<button type="button" class="btn btn-secondary" data-act="use-scheme" data-scheme="${esc(a)}">${ICO.check}<span>Switch to ${esc(a)}</span></button>`).join('')}
+            ${mobileApps.slice(0, 3).map((a) => `<button type="button" class="btn btn-secondary" data-act="use-scheme" data-scheme="${esc(a)}">${ICO.check}<span>${esc(t('alert.switchTo', { scheme: a }, 'Switch to ' + a))}</span></button>`).join('')}
           </div>
         ` : ''}
       </div>
@@ -1712,11 +1858,11 @@ function renderAlerts(s) {
       const matchingApps = appSchemes.filter((a) => !isMacScheme(a) && inferOsFamily(a) === destFamily);
       parts.push(`
         <div class="notice warn">
-          <div class="notice-title">Target and device don't match</div>
-          <div style="color:var(--ink-2)">${esc(scheme)} targets ${schemeFamily === 'tvos' ? 'tvOS' : 'iOS'}, while ${esc(s.config.destination.name)} runs ${destFamily === 'tvos' ? 'tvOS' : 'iOS'}.</div>
+          <div class="notice-title">${esc(t('alert.mismatchTitle', null, "Target and device don't match"))}</div>
+          <div style="color:var(--ink-2)">${esc(t('alert.mismatchDesc', { scheme, schemeOs: schemeFamily === 'tvos' ? 'tvOS' : 'iOS', device: s.config.destination.name, deviceOs: destFamily === 'tvos' ? 'tvOS' : 'iOS' }, scheme + ' targets ' + (schemeFamily === 'tvos' ? 'tvOS' : 'iOS') + ', while ' + s.config.destination.name + ' runs ' + (destFamily === 'tvos' ? 'tvOS' : 'iOS') + '.'))}</div>
           <div class="actions-row">
-            ${matchingApps.slice(0, 2).map((a) => `<button type="button" class="btn btn-secondary" data-act="use-scheme" data-scheme="${esc(a)}">${ICO.check}<span>Switch to ${esc(a)}</span></button>`).join('')}
-            <button type="button" class="btn btn-secondary" data-act="match-device">${ICO.refresh}<span>Pick ${schemeFamily === 'tvos' ? 'Apple TV' : 'iPhone'}</span></button>
+            ${matchingApps.slice(0, 2).map((a) => `<button type="button" class="btn btn-secondary" data-act="use-scheme" data-scheme="${esc(a)}">${ICO.check}<span>${esc(t('alert.switchTo', { scheme: a }, 'Switch to ' + a))}</span></button>`).join('')}
+            <button type="button" class="btn btn-secondary" data-act="match-device">${ICO.refresh}<span>${esc(t('alert.pickDevice', { kind: schemeFamily === 'tvos' ? 'Apple TV' : 'iPhone' }, 'Pick ' + (schemeFamily === 'tvos' ? 'Apple TV' : 'iPhone')))}</span></button>
           </div>
         </div>
       `);
@@ -1725,20 +1871,20 @@ function renderAlerts(s) {
   const selDest = s.config.destination;
   const selDev = selDest && (devices || []).find((d) => d.udid === selDest.udid);
   if (selDev && selDev.kind === 'device' && selDev.state === 'unavailable') {
-    const reason = selDev.unavailableReason || 'Offline';
-    const help = reason === 'Enable Developer Mode'
-      ? 'Open Settings → Privacy & Security → Developer Mode on the device, then refresh.'
-      : reason === 'Trust this Mac'
-        ? 'Unlock the device, tap Trust on the prompt, then refresh.'
-        : reason === 'Allow USB debugging'
-          ? 'Unlock the phone and accept the USB debugging prompt, then refresh.'
-          : 'Connect the device by USB cable or wake it on the same Wi-Fi network.';
+    const rawReason = selDev.unavailableReason || 'Offline';
+    const help = rawReason === 'Enable Developer Mode'
+      ? t('help.devMode', null, 'Open Settings → Privacy & Security → Developer Mode on the device, then refresh.')
+      : rawReason === 'Trust this Mac'
+        ? t('help.trustMac', null, 'Unlock the device, tap Trust on the prompt, then refresh.')
+        : rawReason === 'Allow USB debugging'
+          ? t('help.usbDebug', null, 'Unlock the phone and accept the USB debugging prompt, then refresh.')
+          : t('help.connectDevice', null, 'Connect the device by USB cable or wake it on the same Wi-Fi network.');
     parts.push(`
       <div class="notice warn">
-        <div class="notice-title">${esc(selDev.name)} · ${esc(reason)}</div>
+        <div class="notice-title">${esc(selDev.name)} · ${esc(localizeUnavailableReason(rawReason))}</div>
         <div style="color:var(--ink-2)">${esc(help)}</div>
         <div class="actions-row">
-          <button type="button" class="btn btn-secondary" data-act="refresh-devices">${ICO.refresh}<span>Refresh devices</span></button>
+          <button type="button" class="btn btn-secondary" data-act="refresh-devices">${ICO.refresh}<span>${esc(t('btn.refreshDevices', null, 'Refresh devices'))}</span></button>
         </div>
       </div>
     `);
@@ -1752,13 +1898,13 @@ function renderAlerts(s) {
     const showTail = logOpen || errs.length === 0;
     parts.push(`
       <div class="notice danger">
-        <div class="notice-title">${esc(s.run.message || 'Build failed')}</div>
+        <div class="notice-title">${esc(s.run.message || t('alert.buildFailed', null, 'Build failed'))}</div>
         ${errs.length ? `<pre class="code-block">${esc(errs.join('\n'))}</pre>` : ''}
-        ${tail && errs.length ? `<button type="button" class="link-btn" style="align-self:flex-start;padding:0" data-act="toggle-log">${logOpen ? 'Hide build log' : 'Show build log'}</button>` : ''}
+        ${tail && errs.length ? `<button type="button" class="link-btn" style="align-self:flex-start;padding:0" data-act="toggle-log">${esc(logOpen ? t('btn.hideBuildLog', null, 'Hide build log') : t('btn.showBuildLog', null, 'Show build log'))}</button>` : ''}
         ${tail && showTail ? `<pre class="code-block">${esc(tail)}</pre>` : ''}
         <div class="actions-row">
-          <button type="button" class="btn btn-primary" data-act="ai-fix" ${busy ? 'disabled' : ''}>${ICO.sparkle}<span>${aiBusy ? 'Sending…' : 'Fix with AI'}</span></button>
-          ${s.run.logPath ? `<button type="button" class="btn btn-secondary" data-act="open-log" data-kind="build" ${busy ? 'disabled' : ''}>${ICO.doc}<span>Open full log</span></button>` : ''}
+          <button type="button" class="btn btn-primary" data-act="ai-fix" ${busy ? 'disabled' : ''}>${ICO.sparkle}<span>${esc(aiBusy ? t('btn.sending', null, 'Sending…') : t('btn.fixWithAi', null, 'Fix with AI'))}</span></button>
+          ${s.run.logPath ? `<button type="button" class="btn btn-secondary" data-act="open-log" data-kind="build" ${busy ? 'disabled' : ''}>${ICO.doc}<span>${esc(t('btn.openFullLog', null, 'Open full log'))}</span></button>` : ''}
         </div>
         ${renderAiFeedback(focusKey)}
       </div>
@@ -1769,12 +1915,12 @@ function renderAlerts(s) {
     const aiBusy = busy === 'ai:' + focusKey;
     parts.push(`
       <div class="notice danger">
-        <div class="notice-title">${esc((s.run.scheme || 'App') + ' crashed')}</div>
-        <div style="color:var(--ink-2)">${esc(s.run.crashTitle || 'See crash report.')}</div>
+        <div class="notice-title">${esc(t('alert.crashedTitle', { scheme: s.run.scheme || 'App' }, (s.run.scheme || 'App') + ' crashed'))}</div>
+        <div style="color:var(--ink-2)">${esc(s.run.crashTitle || t('alert.seeCrashReport', null, 'See crash report.'))}</div>
         ${s.run.crashSummary ? `<pre class="code-block">${esc(s.run.crashSummary)}</pre>` : ''}
         <div class="actions-row">
-          <button type="button" class="btn btn-primary" data-act="ai-fix" ${busy ? 'disabled' : ''}>${ICO.sparkle}<span>${aiBusy ? 'Sending…' : 'Fix with AI'}</span></button>
-          ${s.run.crashPath ? `<button type="button" class="btn btn-secondary" data-act="open-log" data-kind="crash" ${busy ? 'disabled' : ''}>${ICO.doc}<span>Open crash report</span></button>` : ''}
+          <button type="button" class="btn btn-primary" data-act="ai-fix" ${busy ? 'disabled' : ''}>${ICO.sparkle}<span>${esc(aiBusy ? t('btn.sending', null, 'Sending…') : t('btn.fixWithAi', null, 'Fix with AI'))}</span></button>
+          ${s.run.crashPath ? `<button type="button" class="btn btn-secondary" data-act="open-log" data-kind="crash" ${busy ? 'disabled' : ''}>${ICO.doc}<span>${esc(t('btn.openCrashReport', null, 'Open crash report'))}</span></button>` : ''}
         </div>
         ${renderAiFeedback(focusKey)}
       </div>
@@ -1783,27 +1929,205 @@ function renderAlerts(s) {
   return parts.join('');
 }
 
+function renderSetupFeedback(envId) {
+  const fb = setupFeedback[envId];
+  if (!fb) return '';
+  const cls = fb.tone === 'err' ? ' err' : fb.tone === 'warn' ? ' warn' : '';
+  return `<div class="setup-feedback${cls}">${esc(fb.text)}</div>`;
+}
+
+async function runAutoSetup(envId, envName) {
+  const tag = 'setup:' + envId;
+  busy = tag;
+  delete setupFeedback[envId];
+  render();
+  try {
+    const res = await window.orca.plugin.request('remote.autoSetup', { envId }, { timeoutMs: 35000 });
+    if (res && res.state) receiveState(res.state);
+    if (res && res.ok) {
+      if (res.connected) {
+        setupFeedback[envId] = { tone: 'ok', text: t('remote.setupConnected', { name: envName }, 'Connected to ' + envName) };
+        void loadDevices();
+      } else {
+        setupFeedback[envId] = {
+          tone: 'warn',
+          text: t('remote.setupSavedNeedUrl', { name: envName }, 'Token saved for ' + envName + '. Add a Tailscale / HTTPS Bridge URL if connecting through Relay.')
+        };
+      }
+    } else {
+      const code = res && res.code;
+      const msg = code === 'not_installed'
+        ? t('remote.setupNotInstalled', { name: envName }, 'Install Angel MobileBridge on ' + envName + ' first, then click Set up again.')
+        : code === 'disabled'
+          ? t('remote.setupDisabled', { name: envName }, 'Enable Angel MobileBridge on ' + envName + ', then try again.')
+          : code === 'no_worktree'
+            ? t('remote.setupNoWorktree', { name: envName }, 'Open any worktree on ' + envName + ' first, or copy its token from Remote Bridge.')
+            : t('remote.setupFailed', { reason: (res && res.message) || 'Unknown error' }, 'Auto-setup failed: ' + ((res && res.message) || 'Unknown error'));
+      setupFeedback[envId] = { tone: code === 'not_installed' || code === 'disabled' || code === 'no_worktree' ? 'warn' : 'err', text: msg };
+    }
+  } catch (e) {
+    setupFeedback[envId] = { tone: 'err', text: t('remote.setupFailed', { reason: (e && e.message) || String(e) }, 'Auto-setup failed: ' + ((e && e.message) || String(e))) };
+  } finally {
+    busy = null;
+    render();
+  }
+}
+
+function renderPairedDiscovery(s) {
+  if (s.workspace && s.workspace.environment) return '';
+  const pending = (s.pairedHosts || []).filter((h) => !h.configured && !h.dismissed);
+  if (!pending.length) return '';
+  return `
+    <div class="card" style="gap:12px">
+      <div class="card-head">
+        <div class="identity">
+          <div class="icon-tile">${ICO.bridge}</div>
+          <div class="title-line">
+            <h2 class="card-title">${esc(t('remote.discoveredTitle', null, 'Paired remote Mac detected'))}</h2>
+          </div>
+        </div>
+      </div>
+      <div class="hint-text">${esc(t('remote.discoveredDesc', null, 'Configure Angel MobileBridge on this remote Mac to build and preview its apps directly here.'))}</div>
+      <div class="bridge-host-list">
+        ${pending.map((h) => {
+          const isBusy = busy === 'setup:' + h.id;
+          const sub = h.host && h.host !== h.name ? h.host : '';
+          return `
+            <div style="display:flex;flex-direction:column;gap:6px">
+              <div class="bridge-host-row">
+                <div class="bridge-host-meta">
+                  <span class="bridge-host-name">${esc(h.name)}</span>
+                  ${sub ? `<span class="bridge-host-sub">${esc(sub)}</span>` : ''}
+                </div>
+                <div style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0">
+                  <button type="button" class="btn-xs btn-primary" data-act="auto-setup-host" data-env-id="${esc(h.id)}" data-env-name="${esc(h.name)}" ${busy ? 'disabled' : ''}>${esc(isBusy ? t('remote.settingUp', null, 'Setting up…') : t('remote.setupOne', null, 'Set up'))}</button>
+                  <button type="button" class="btn-xs btn-ghost" data-act="dismiss-setup-host" data-env-id="${esc(h.id)}" ${busy ? 'disabled' : ''}>${esc(t('remote.notNow', null, 'Not now'))}</button>
+                </div>
+              </div>
+              ${renderSetupFeedback(h.id)}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
 function renderRemoteSetup(s) {
   const env = s.workspace && s.workspace.environment;
   if (!env || !s.remoteError) return '';
   const host = env.host || env.name;
   const isRelay = /^(?:ws-?)?relay[.-]|\.relay\./i.test(host);
   const placeholder = isRelay ? 'https://your-mac.ts.net or http://100.x.y.z:47821' : 'http://' + host + ':47821';
+  const setupBusy = busy === 'setup:' + env.id;
+  const hasManualDraft = Boolean(tokenDraft.trim() || overrideDraft.trim());
+  const urlHint = isRelay ? t('remote.requiredForRelay', null, 'required for Relay') : t('remote.optional', null, 'optional');
   return `
     <div class="notice warn">
-      <div class="notice-title">Connect to ${esc(env.name)}</div>
+      <div class="notice-title">${esc(t('remote.connectTitle', { name: env.name }, 'Connect to ' + env.name))}</div>
       <div style="color:var(--ink-2)">${esc(s.remoteError)}</div>
+      <div class="actions-row">
+        <button type="button" class="btn ${hasManualDraft ? 'btn-secondary' : 'btn-primary'}" data-act="auto-setup-host" data-env-id="${esc(env.id)}" data-env-name="${esc(env.name)}" ${busy ? 'disabled' : ''}>${ICO.sparkle}<span>${esc(setupBusy ? t('remote.settingUp', null, 'Setting up…') : t('remote.autoSetup', null, 'Auto-Setup'))}</span></button>
+        <button type="button" class="btn btn-secondary" data-act="retry-remote" ${busy ? 'disabled' : ''}>${ICO.refresh}<span>${esc(t('remote.retry', null, 'Retry'))}</span></button>
+      </div>
+      ${renderSetupFeedback(env.id)}
+      <div class="hairline" style="margin:4px 0"></div>
       <div class="field">
-        <label class="field-label">Bridge Token</label>
-        <input id="inp-token" type="password" placeholder="Paste token from ${esc(env.name)}" value="${esc(tokenDraft)}" />
+        <label class="field-label">${esc(t('remote.bridgeToken', null, 'Bridge Token'))}</label>
+        <input id="inp-token" type="password" placeholder="${esc(t('remote.pasteTokenPlaceholder', { name: env.name }, 'Paste token from ' + env.name))}" value="${esc(tokenDraft)}" />
       </div>
       <div class="field">
-        <label class="field-label">Bridge URL or SSH Target (${isRelay ? 'required for Relay' : 'optional'})</label>
+        <label class="field-label">${esc(t('remote.urlOrSsh', { hint: urlHint }, 'Bridge URL or SSH Target (' + urlHint + ')'))}</label>
         <input id="inp-override" type="text" placeholder="${esc(placeholder)}" value="${esc(overrideDraft)}" />
       </div>
       <div class="actions-row">
-        <button type="button" class="btn btn-primary" data-act="save-remote" ${busy ? 'disabled' : ''}>Save &amp; Connect</button>
-        <button type="button" class="btn btn-secondary" data-act="retry-remote" ${busy ? 'disabled' : ''}>${ICO.refresh}<span>Retry</span></button>
+        <button type="button" class="btn ${hasManualDraft ? 'btn-primary' : 'btn-secondary'}" data-act="save-remote" ${busy ? 'disabled' : ''}>${esc(t('remote.saveConnect', null, 'Save & Connect'))}</button>
+      </div>
+      <div class="hint-text">${esc(t('remote.tokenHint', { name: env.name }, 'Or view the token on ' + env.name + ' in Angel MobileBridge → Remote Bridge.'))}</div>
+    </div>
+  `;
+}
+
+function renderRemoteBridgeCard(s) {
+  if (s.workspace && s.workspace.environment) return '';
+  const bs = s.bridgeServer;
+  const hosts = s.pairedHosts || [];
+  if (!bs && hosts.length === 0) return '';
+  const listening = Boolean(bs && bs.enabled && bs.listening);
+  const hasErr = Boolean(bs && bs.enabled && bs.error);
+  const dotCls = hasErr ? 'danger' : listening ? 'running' : '';
+  const summary = hasErr
+    ? t('bridge.statusError', null, 'Error')
+    : listening
+      ? t('bridge.statusListening', null, 'Listening') + ' · :' + bs.port
+      : t('bridge.statusOff', null, 'Off');
+  const maskedToken = bs && bs.token
+    ? (bridgeTokenVisible ? bs.token : bs.token.slice(0, 6) + '••••••••••' + bs.token.slice(-4))
+    : '';
+  const primaryUrl = bs && bs.lanUrls && bs.lanUrls[0] ? bs.lanUrls[0] : (bs && bs.address) || '';
+
+  return `
+    <div class="disclosure${bridgeOpen ? ' open' : ''}">
+      <button type="button" class="disclosure-head" data-act="toggle-bridge-card">
+        <span class="disclosure-title">${esc(t('bridge.title', null, 'Remote Bridge'))}</span>
+        <span class="bridge-head-right">
+          <span class="status-dot ${dotCls}"></span>
+          <span>${esc(summary)}</span>
+        </span>
+        ${ICO.dchevron}
+      </button>
+      <div class="disclosure-body">
+        ${bs ? `
+          <div class="bridge-row">
+            <span class="bridge-section-label">${esc(t('bridge.thisMac', null, 'This Mac'))}</span>
+            <button type="button" class="btn-xs ${bs.enabled ? 'btn-secondary' : 'btn-primary'}" data-act="toggle-bridge-server" data-enable="${bs.enabled ? '0' : '1'}" ${busy ? 'disabled' : ''}>${esc(bs.enabled ? t('bridge.disable', null, 'Disable') : t('bridge.enable', null, 'Enable Bridge'))}</button>
+          </div>
+          ${bs.enabled ? `
+            ${bs.error ? `<div class="err-text">${esc(bs.error)}</div>` : ''}
+            ${primaryUrl ? `
+              <div class="kv-row">
+                <span class="kv-key">${esc(t('bridge.address', null, 'Address'))}</span>
+                <span class="kv-val mono">${esc(primaryUrl)}</span>
+              </div>
+            ` : ''}
+            ${bs.token ? `
+              <div class="field">
+                <label class="field-label">${esc(t('bridge.token', null, 'Token'))}</label>
+                <div class="bridge-token-row">
+                  <div class="bridge-token-box">${esc(maskedToken)}</div>
+                  <button type="button" class="btn-xs btn-secondary" data-act="toggle-bridge-token">${esc(bridgeTokenVisible ? t('bridge.hide', null, 'Hide') : t('bridge.show', null, 'Show'))}</button>
+                  <button type="button" class="btn-xs btn-secondary" data-act="copy-bridge-token">${ICO.copy}<span>${esc(bridgeCopied ? t('bridge.copied', null, 'Copied') : t('bridge.copy', null, 'Copy'))}</span></button>
+                </div>
+              </div>
+            ` : ''}
+          ` : `
+            <div class="hint-text">${esc(t('bridge.localHint', null, 'Enable to let another paired Orca Mac build and preview devices on this Mac.'))}</div>
+          `}
+        ` : ''}
+
+        ${hosts.length > 0 ? `
+          ${bs ? '<div class="hairline" style="margin:2px 0"></div>' : ''}
+          <span class="bridge-section-label">${esc(t('bridge.pairedMacs', null, 'Paired Remote Macs'))}</span>
+          <div class="bridge-host-list">
+            ${hosts.map((h) => {
+              const isBusy = busy === 'setup:' + h.id;
+              const statusLabel = h.configured ? t('bridge.configured', null, 'Configured') : t('bridge.notConfigured', null, 'Not configured');
+              const sub = h.host && h.host !== h.name ? h.host + ' · ' + statusLabel : statusLabel;
+              return `
+                <div style="display:flex;flex-direction:column;gap:6px">
+                  <div class="bridge-host-row">
+                    <div class="bridge-host-meta">
+                      <span class="bridge-host-name">${esc(h.name)}</span>
+                      <span class="bridge-host-sub">${esc(sub)}</span>
+                    </div>
+                    <button type="button" class="btn-xs btn-secondary" data-act="auto-setup-host" data-env-id="${esc(h.id)}" data-env-name="${esc(h.name)}" ${busy ? 'disabled' : ''}>${esc(isBusy ? t('remote.settingUp', null, 'Setting up…') : h.configured ? t('bridge.resync', null, 'Re-sync') : t('remote.setupOne', null, 'Set up'))}</button>
+                  </div>
+                  ${renderSetupFeedback(h.id)}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : ''}
       </div>
     </div>
   `;
@@ -1816,25 +2140,29 @@ function render() {
   }
   const s = state;
   const chunks = [];
+  const discovery = renderPairedDiscovery(s);
 
   if (!s.workspace) {
+    if (discovery) chunks.push(discovery);
     if (s.otherRuns && s.otherRuns.length > 0) {
       chunks.push(renderOtherRuns(s));
-      chunks.push(`<div class="footnote">${ICO.folder}<span>No active worktree — open a mobile project to build here.</span></div>`);
+      chunks.push(`<div class="footnote">${ICO.folder}<span>${esc(t('empty.noWorktreeFootnote', null, 'No active worktree — open a mobile project to build here.'))}</span></div>`);
     } else {
-      chunks.push(`<div class="empty"><div class="icon-tile">${ICO.rocket}</div><h3>No active worktree</h3><p>Open a worktree with an Xcode project or Gradle build.</p></div>`);
+      chunks.push(`<div class="empty"><div class="icon-tile">${ICO.rocket}</div><h3>${esc(t('empty.noWorktreeTitle', null, 'No active worktree'))}</h3><p>${esc(t('empty.noWorktreeDesc', null, 'Open a worktree with an Xcode project or Gradle build.'))}</p></div>`);
     }
   } else if (s.workspace.environment && s.remoteError) {
     chunks.push(renderRemoteSetup(s));
     if (s.otherRuns && s.otherRuns.length > 0) chunks.push(renderOtherRuns(s));
   } else if (!s.projects || s.projects.length === 0) {
+    if (discovery) chunks.push(discovery);
     if (s.otherRuns && s.otherRuns.length > 0) {
       chunks.push(renderOtherRuns(s));
-      chunks.push(`<div class="footnote">${ICO.folder}<span>${esc(s.workspace.name)} — no Xcode or Gradle project in this worktree.</span></div>`);
+      chunks.push(`<div class="footnote">${ICO.folder}<span>${esc(t('empty.noAppFootnote', { name: s.workspace.name }, s.workspace.name + ' — no Xcode or Gradle project in this worktree.'))}</span></div>`);
     } else {
-      chunks.push(`<div class="empty"><div class="icon-tile">${ICO.rocket}</div><h3>No mobile app here</h3><p>No Xcode project or Gradle build found in ${esc(s.workspace.name)}.</p></div>`);
+      chunks.push(`<div class="empty"><div class="icon-tile">${ICO.rocket}</div><h3>${esc(t('empty.noAppTitle', null, 'No mobile app here'))}</h3><p>${esc(t('empty.noAppDesc', { name: s.workspace.name }, 'No Xcode project or Gradle build found in ' + s.workspace.name + '.'))}</p></div>`);
     }
   } else {
+    if (discovery) chunks.push(discovery);
     chunks.push(renderLaunchCard(s));
     const alerts = renderAlerts(s);
     if (alerts) chunks.push(alerts);
@@ -1843,6 +2171,9 @@ function render() {
     chunks.push(renderBuildSettings(s));
     if (s.otherRuns && s.otherRuns.length > 0) chunks.push(renderOtherRuns(s));
   }
+
+  const bridgeCard = renderRemoteBridgeCard(s);
+  if (bridgeCard) chunks.push(bridgeCard);
 
   if (errorMsg) chunks.push(`<div class="err-text">${esc(errorMsg)}</div>`);
 
@@ -2041,9 +2372,45 @@ root.addEventListener('click', (ev) => {
     });
   } else if (act === 'retry-remote') {
     void guarded('retry', async () => {
-      receiveState(await window.orca.plugin.request('state.get', {}, { timeoutMs: 25000 }));
+      receiveState(await window.orca.plugin.request('remote.retry', {}, { timeoutMs: 25000 }));
       await loadDevices();
     });
+  } else if (act === 'auto-setup-host') {
+    const envId = btn.getAttribute('data-env-id');
+    const envName = btn.getAttribute('data-env-name') || envId;
+    if (envId) void runAutoSetup(envId, envName);
+  } else if (act === 'dismiss-setup-host') {
+    const envId = btn.getAttribute('data-env-id');
+    if (envId) {
+      void guarded('dismiss', async () => {
+        receiveState(await window.orca.plugin.request('remote.dismissSetup', { envId }, { timeoutMs: 10000 }));
+      });
+    }
+  } else if (act === 'toggle-bridge-card') {
+    bridgeOpen = !bridgeOpen;
+    writePref('bridgeOpen', bridgeOpen);
+    render();
+  } else if (act === 'toggle-bridge-server') {
+    const enable = btn.getAttribute('data-enable') === '1';
+    void guarded('bridge', async () => {
+      receiveState(await window.orca.plugin.request('bridge.toggle', { enabled: enable }, { timeoutMs: 15000 }));
+    });
+  } else if (act === 'toggle-bridge-token') {
+    bridgeTokenVisible = !bridgeTokenVisible;
+    render();
+  } else if (act === 'copy-bridge-token') {
+    const tok = state.bridgeServer && state.bridgeServer.token;
+    if (tok) {
+      void copyText(tok).then((ok) => {
+        if (!ok) return;
+        bridgeCopied = true;
+        render();
+        setTimeout(() => {
+          bridgeCopied = false;
+          render();
+        }, 1600);
+      });
+    }
   } else if (act === 'save-remote') {
     const env = state.workspace && state.workspace.environment;
     if (!env) return;
@@ -2083,8 +2450,28 @@ document.addEventListener('keydown', (ev) => {
 });
 
 root.addEventListener('input', (ev) => {
-  if (ev.target.id === 'inp-token') tokenDraft = ev.target.value;
-  if (ev.target.id === 'inp-override') overrideDraft = ev.target.value;
+  if (ev.target.id === 'inp-token') {
+    const prevEmpty = !tokenDraft.trim() && !overrideDraft.trim();
+    tokenDraft = ev.target.value;
+    const nextEmpty = !tokenDraft.trim() && !overrideDraft.trim();
+    if (prevEmpty !== nextEmpty) {
+      const saveBtn = root.querySelector('[data-act="save-remote"]');
+      const autoBtn = root.querySelector('.notice [data-act="auto-setup-host"]');
+      if (saveBtn) { saveBtn.classList.toggle('btn-primary', !nextEmpty); saveBtn.classList.toggle('btn-secondary', nextEmpty); }
+      if (autoBtn) { autoBtn.classList.toggle('btn-primary', nextEmpty); autoBtn.classList.toggle('btn-secondary', !nextEmpty); }
+    }
+  }
+  if (ev.target.id === 'inp-override') {
+    const prevEmpty = !tokenDraft.trim() && !overrideDraft.trim();
+    overrideDraft = ev.target.value;
+    const nextEmpty = !tokenDraft.trim() && !overrideDraft.trim();
+    if (prevEmpty !== nextEmpty) {
+      const saveBtn = root.querySelector('[data-act="save-remote"]');
+      const autoBtn = root.querySelector('.notice [data-act="auto-setup-host"]');
+      if (saveBtn) { saveBtn.classList.toggle('btn-primary', !nextEmpty); saveBtn.classList.toggle('btn-secondary', nextEmpty); }
+      if (autoBtn) { autoBtn.classList.toggle('btn-primary', nextEmpty); autoBtn.classList.toggle('btn-secondary', !nextEmpty); }
+    }
+  }
 });
 
 root.addEventListener('change', (ev) => {
@@ -2172,8 +2559,13 @@ setInterval(() => {
   }
 }, 2000);
 
-void window.orca.plugin.request('state.get', {}, { timeoutMs: 20000 })
-  .then(receiveState)
+void Promise.all([
+  initI18n(),
+  window.orca.plugin.request('state.get', {}, { timeoutMs: 20000 })
+])
+  .then(([, initialState]) => {
+    receiveState(initialState);
+  })
   .catch((e) => {
     errorMsg = (e && e.message) || String(e);
     state = { projects: [], config: { configuration: 'Debug' }, run: { phase: 'idle' }, otherRuns: [], canNavigate: false };

@@ -1,11 +1,17 @@
 // The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
-import type { AppleOsFamily, Device, MobileBridgeState, WorkspaceConfig } from './types'
+import type { SupportedLocale } from './i18n'
+import type { AppleOsFamily, BridgeServerStatus, Device, MobileBridgeState, WorkspaceConfig } from './types'
 import type { PreviewFrameChunk, PreviewFrameResponse, PreviewPanelState } from './remote/preview-pump'
 
 export {}
 
 declare module 'orca' {
   interface PluginRequests {
+    /** Returns the resolved UI language + translated strings matching Orca's `window.orca.locale`. */
+    'i18n.get': {
+      input: { locale?: string }
+      output: { lang: SupportedLocale; dict: Record<string, string> }
+    }
     /** Everything the panel draws for the focused workspace. */
     'state.get': { output: MobileBridgeState }
     /** Schemes of the selected project (cached unless `refresh`). */
@@ -72,6 +78,33 @@ declare module 'orca' {
     }
     /** Re-probes the focused remote host and reloads its projects. */
     'remote.retry': { output: MobileBridgeState }
+    /** Opt-in guided setup: checks Angel MobileBridge on `envId`, enables its Bridge Server over Orca, saves token per-host, and probes connection. */
+    'remote.autoSetup': {
+      input: { envId: string }
+      output: {
+        ok: boolean
+        connected?: boolean
+        isRelay?: boolean
+        code?: 'not_installed' | 'disabled' | 'no_worktree' | 'timeout' | 'token_missing' | 'not_found' | 'error'
+        message?: string
+        state: MobileBridgeState
+      }
+    }
+    /** Dismisses the proactive remote setup prompt for a specific paired Mac `envId` (can still be configured anytime from Remote Bridge). */
+    'remote.dismissSetup': {
+      input: { envId: string }
+      output: MobileBridgeState
+    }
+    /** Returns this Mac's local Remote Bridge Server status (including token for Copy Token). */
+    'bridge.status': {
+      input: { refresh?: boolean }
+      output: BridgeServerStatus
+    }
+    /** Enables or disables this Mac's local Remote Bridge Server and returns the updated state. */
+    'bridge.toggle': {
+      input: { enabled: boolean }
+      output: MobileBridgeState
+    }
     /** Create (or reuse) the "<worktree> iPhone" / "<worktree> Apple TV" simulator from `baseUdid`'s model and OS, and select it. */
     'simulator.createForWorktree': {
       input: { baseUdid: string; osFamily?: AppleOsFamily }

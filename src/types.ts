@@ -138,6 +138,28 @@ export type WorkspaceInfo = {
 /** A run in a worktree other than the focused one. */
 export type OtherRun = { workspace: WorkspaceInfo; run: RunState }
 
+/** Status of this machine's local Remote Bridge Server (for the Remote Bridge panel card). */
+export type BridgeServerStatus = {
+  enabled: boolean
+  listening: boolean
+  bind: string
+  port: number
+  address?: string
+  lanUrls: string[]
+  token?: string
+  error?: string
+}
+
+/** A paired remote Orca environment and whether Angel MobileBridge has configured it. */
+export type PairedHostInfo = {
+  id: string
+  name: string
+  host?: string
+  configured: boolean
+  dismissed: boolean
+  isRelay?: boolean
+}
+
 export type MobileBridgeState = {
   workspace: WorkspaceInfo | null
   projects: ProjectRef[]
@@ -151,6 +173,10 @@ export type MobileBridgeState = {
   transport?: RemoteTransportKind
   /** Actionable error when a remote workspace could not be reached via Bridge or SSH. */
   remoteError?: string
+  /** This Mac's Remote Bridge Server status (bind, port, LAN URLs, token). */
+  bridgeServer?: BridgeServerStatus
+  /** Paired remote Orca Macs and their per-host Bridge setup state. */
+  pairedHosts?: PairedHostInfo[]
 }
 
 export const ACTIVE_PHASES: readonly RunPhase[] = [

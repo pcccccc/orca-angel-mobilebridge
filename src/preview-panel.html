@@ -921,6 +921,108 @@ const btnZoomIn = document.getElementById('btn-zoom-in');
 const btnZoomActual = document.getElementById('btn-zoom-actual');
 const toastEl = document.getElementById('toast');
 
+// ── 11-language i18n synced with window.orca.locale ───────────────────────────────────────────
+let i18nDict = {};
+let i18nLang = 'en';
+
+function t(key, vars, fallback) {
+  let s = i18nDict[key] || fallback || key;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      s = s.split('{' + k + '}').join(String(v ?? ''));
+    }
+  }
+  return s;
+}
+
+function displayHost(raw) {
+  if (!raw || raw === 'local' || raw === 'Local Mac') return t('preview.localMac', null, 'Local Mac');
+  return raw;
+}
+
+function setTip(el, tip, aria) {
+  if (!el) return;
+  el.setAttribute('data-tip', tip);
+  if (aria !== false) el.setAttribute('aria-label', aria || tip);
+}
+
+function applyStaticI18n() {
+  document.documentElement.lang = i18nLang === 'zh' ? 'zh-CN' : i18nLang;
+  document.title = t('preview.title', null, 'Device Preview');
+  btnDevice.setAttribute('title', t('preview.switchSim', null, 'Switch Simulator'));
+  devicePopEl.setAttribute('aria-label', t('preview.switchSim', null, 'Switch Simulator'));
+  btnDevRefresh.setAttribute('title', t('preview.refreshSims', null, 'Refresh simulators'));
+  btnDevRefresh.setAttribute('aria-label', t('preview.refreshSims', null, 'Refresh simulators'));
+  setTip(document.getElementById('btn-kbd'), t('preview.typeText', null, 'Type Text'));
+  setTip(btnAppearance, t('preview.appearance', null, 'Appearance'));
+  setTip(btnPop, t('preview.openBrowser', null, 'Open in Browser'));
+  setTip(document.getElementById('btn-refresh'), t('preview.reconnect', null, 'Reconnect'));
+  setTip(btnMore, t('preview.moreActions', null, 'More Actions'));
+  const miLockSpan = document.querySelector('#mi-lock span');
+  if (miLockSpan) miLockSpan.textContent = t('preview.lockSide', null, 'Lock / Side Button');
+  const hingeLabel = document.querySelector('#hinge-row .hinge-head span');
+  if (hingeLabel) hingeLabel.textContent = t('preview.hingeAngle', null, 'Hinge Angle');
+  const bannerSpan = blockedBanner.querySelector('span');
+  if (bannerSpan) bannerSpan.textContent = t('preview.touchBlockedBanner', null, 'Touch blocked by Xcode Device Hub');
+  const btnUnblock = document.getElementById('btn-unblock');
+  if (btnUnblock) btnUnblock.textContent = t('preview.unlockTouch', null, 'Unlock Touch');
+  const btnConnect = document.getElementById('btn-connect');
+  if (btnConnect) btnConnect.textContent = t('preview.connect', null, 'Connect Preview');
+  btnChooseSim.textContent = t('preview.chooseSim', null, 'Choose Simulator');
+  const connSpan = connectingEl.querySelector('span:last-child');
+  if (connSpan) connSpan.textContent = t('preview.connectingDisplay', null, 'Connecting to display…');
+  typeInputEl.setAttribute('placeholder', t('preview.typePlaceholder', null, 'Type text to device…'));
+  const sendBtn = kbdPopEl.querySelector('.kbd-send');
+  if (sendBtn) sendBtn.textContent = t('preview.send', null, 'Send');
+
+  for (const el of document.querySelectorAll('[data-btn="home"]')) setTip(el, t('preview.home', null, 'Home'));
+  for (const el of document.querySelectorAll('[data-action="screenshot"]')) setTip(el, t('preview.screenshot', null, 'Screenshot'));
+  for (const el of document.querySelectorAll('[data-btn="app_switcher"]')) setTip(el, t('preview.appSwitcher', null, 'App Switcher'));
+  for (const el of document.querySelectorAll('[data-action="rotate"]')) setTip(el, t('preview.rotate', null, 'Rotate'));
+  setTip(document.querySelector('.duo-pose[data-pose="0"]'), t('preview.poseClosed', null, 'Closed'));
+  setTip(document.querySelector('.duo-pose[data-pose="120"]'), t('preview.posePartial', null, 'Partially Open'));
+  setTip(document.querySelector('.duo-pose[data-pose="180"]'), t('preview.poseOpen', null, 'Open'));
+  setTip(document.querySelector('[data-btn="menu"]'), t('preview.back', null, 'Back') + ' (Esc)', t('preview.back', null, 'Back'));
+  setTip(document.querySelector('[data-btn="play_pause"]'), t('preview.playPause', null, 'Play/Pause') + ' (Space)', t('preview.playPause', null, 'Play/Pause'));
+  setTip(document.querySelector('[data-btn="select"]'), t('preview.select', null, 'Select') + ' (Enter)', t('preview.select', null, 'Select'));
+  setTip(document.querySelector('[data-btn="up"]'), t('preview.up', null, 'Up') + ' (↑)', t('preview.up', null, 'Up'));
+  setTip(document.querySelector('[data-btn="down"]'), t('preview.down', null, 'Down') + ' (↓)', t('preview.down', null, 'Down'));
+  setTip(document.querySelector('[data-btn="left"]'), t('preview.left', null, 'Left') + ' (←)', t('preview.left', null, 'Left'));
+  setTip(document.querySelector('[data-btn="right"]'), t('preview.right', null, 'Right') + ' (→)', t('preview.right', null, 'Right'));
+  setTip(document.querySelector('[data-btn="back"]'), t('preview.back', null, 'Back'));
+  setTip(document.querySelector('[data-btn="recents"]'), t('preview.recents', null, 'Recents'));
+  setTip(document.querySelector('[data-btn="power"]'), t('preview.power', null, 'Power'));
+  setTip(document.querySelector('[data-btn="volume_down"]'), t('preview.volumeDown', null, 'Volume Down'));
+  setTip(document.querySelector('[data-btn="volume_up"]'), t('preview.volumeUp', null, 'Volume Up'));
+  setTip(btnZoomOut, t('preview.zoomOut', null, 'Zoom Out (⌘-)'));
+  setTip(btnZoomIn, t('preview.zoomIn', null, 'Zoom In (⌘+)'));
+  updateZoomUI();
+  updateQualityButton();
+  updateAppearanceButton();
+  updateRotateButtons();
+  if (current) applyState(current);
+  else {
+    titleEl.textContent = t('preview.title', null, 'Device Preview');
+    subEl.textContent = t('preview.idle', null, 'Idle');
+    emptyTitleEl.textContent = t('preview.noActiveTitle', null, 'No active preview');
+    emptyDescEl.textContent = t('preview.noActiveDesc', null, 'Select a simulator or Android device from the switcher above, or click Connect below.');
+  }
+}
+
+async function initI18n() {
+  try {
+    const rawLocale = (window.orca && window.orca.locale) || navigator.language || 'en';
+    const res = await window.orca.plugin.request('i18n.get', { locale: rawLocale }, { timeoutMs: 5000 });
+    if (res && res.dict) {
+      i18nDict = res.dict;
+      i18nLang = res.lang || 'en';
+      applyStaticI18n();
+    }
+  } catch {
+    // Keep English defaults if worker is unavailable.
+  }
+}
+
 const ZOOM_STOPS = [0.33, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
 let zoomMode = 'fit';
 let zoomScale = 1;
@@ -968,14 +1070,15 @@ function updateFpsLabel(mode) {
   const fps = frameTimes.length > 1
     ? Math.round(((frameTimes.length - 1) * 1000) / Math.max(1, now - frameTimes[0]))
     : 0;
-  const host = (current && current.host) || 'local';
-  const text = mode === 'mjpeg' ? (fps >= 2 ? host + ' · ' + fps + ' fps' : host) : 'Snapshot · ' + host;
+  const host = displayHost(current && current.host);
+  const snap = t('preview.snapshot', null, 'Snapshot');
+  const text = mode === 'mjpeg' ? (fps >= 2 ? host + ' · ' + fps + ' fps' : host) : snap + ' · ' + host;
   if (current) subEl.textContent = text;
   clearTimeout(fpsIdleTimer);
   fpsIdleTimer = setTimeout(() => {
     frameTimes.length = 0;
     if (current && current.active) {
-      subEl.textContent = mode === 'mjpeg' ? host : 'Snapshot · ' + host;
+      subEl.textContent = mode === 'mjpeg' ? host : snap + ' · ' + host;
     }
   }, 1800);
 }
@@ -983,9 +1086,9 @@ function updateFpsLabel(mode) {
 function updateRotateButtons() {
   const isRotated = orientation !== 'portrait';
   const duoInner = Boolean(current && current.isFoldable && lastDuoInner);
-  const tip = duoInner
-    ? (isRotated ? 'Rotate to Landscape' : 'Rotate to Portrait')
-    : (isRotated ? 'Rotate to Portrait' : 'Rotate to Landscape');
+  const toLand = t('preview.rotateLandscape', null, 'Rotate to Landscape');
+  const toPort = t('preview.rotatePortrait', null, 'Rotate to Portrait');
+  const tip = duoInner ? (isRotated ? toLand : toPort) : (isRotated ? toPort : toLand);
   for (const el of document.querySelectorAll('[data-action="rotate"]')) {
     el.classList.toggle('active', isRotated);
     el.setAttribute('data-tip', tip);
@@ -994,18 +1097,23 @@ function updateRotateButtons() {
 
 function updateAppearanceButton() {
   btnAppearance.classList.toggle('active', appearance === 'dark');
-  btnAppearance.setAttribute('data-tip', appearance === 'dark' ? 'Switch to Light' : 'Switch to Dark');
+  btnAppearance.setAttribute('data-tip', appearance === 'dark' ? t('preview.switchLight', null, 'Switch to Light') : t('preview.switchDark', null, 'Switch to Dark'));
 }
 
 function updateQualityButton() {
-  const labels = { auto: 'Auto', fast: 'Fast', hd: '1080p', full: 'Full' };
-  const tips = {
-    auto: 'Auto Retina (720p motion + Full static)',
-    fast: 'Fast Low-Bandwidth (560p · ideal for VPN/Internet)',
-    hd: '1080p HD',
-    full: 'Full Native Retina'
+  const labels = {
+    auto: t('preview.qualityAuto', null, 'Auto'),
+    fast: t('preview.qualityFast', null, 'Fast'),
+    hd: t('preview.qualityHd', null, '1080p'),
+    full: t('preview.qualityFull', null, 'Full')
   };
-  btnQuality.textContent = labels[quality] || 'Auto';
+  const tips = {
+    auto: t('preview.qualityAutoTip', null, 'Auto Retina (720p motion + Full static)'),
+    fast: t('preview.qualityFastTip', null, 'Fast Low-Bandwidth (560p · ideal for VPN/Internet)'),
+    hd: t('preview.qualityHdTip', null, '1080p HD'),
+    full: t('preview.qualityFullTip', null, 'Full Native Retina')
+  };
+  btnQuality.textContent = labels[quality] || labels.auto;
   btnQuality.setAttribute('data-tip', tips[quality] || tips.auto);
 }
 
@@ -1099,11 +1207,11 @@ function applyState(s) {
     clearFrameWatchdog();
     syncFrameVisibility();
     dot.className = 'dot';
-    titleEl.textContent = 'Device Preview';
-    subEl.textContent = s && s.error ? 'Unavailable' : 'Idle';
+    titleEl.textContent = t('preview.title', null, 'Device Preview');
+    subEl.textContent = s && s.error ? t('preview.unavailable', null, 'Unavailable') : t('preview.idle', null, 'Idle');
     emptyEl.style.display = 'flex';
-    emptyTitleEl.textContent = s && s.error ? 'Preview unavailable' : 'No active preview';
-    emptyDescEl.textContent = (s && s.error) || 'Select a simulator or Android device in Angel MobileBridge, or click Connect below.';
+    emptyTitleEl.textContent = s && s.error ? t('preview.unavailableTitle', null, 'Preview unavailable') : t('preview.noActiveTitle', null, 'No active preview');
+    emptyDescEl.textContent = (s && s.error) || t('preview.noActiveDesc', null, 'Select a simulator or Android device from the switcher above, or click Connect below.');
     bezelWrapEl.classList.remove('visible');
     hubBarEl.classList.remove('visible');
     pillEnvEl.classList.add('hidden');
@@ -1137,8 +1245,8 @@ function applyState(s) {
   const isDuo = Boolean(s.isFoldable);
   const isIpad = !isTv && (/\bipad\b/i.test(s.deviceName || '') || (isAndroid && /\btablet\b|\bpad\b/i.test(s.deviceName || '')));
 
-  titleEl.textContent = s.deviceName || 'Simulator';
-  subEl.textContent = s.mode === 'mjpeg' ? (s.host || 'local') : 'Snapshot · ' + (s.host || 'local');
+  titleEl.textContent = s.deviceName || t('preview.simulators', null, 'Simulator');
+  subEl.textContent = s.mode === 'mjpeg' ? displayHost(s.host) : t('preview.snapshot', null, 'Snapshot') + ' · ' + displayHost(s.host);
   dot.className = s.mode === 'mjpeg' ? 'dot live' : 'dot poll';
   emptyEl.style.display = 'none';
   bezelWrapEl.classList.add('visible');
@@ -1224,10 +1332,22 @@ function updateZoomUI() {
   const eff = effectiveZoomScale();
   const pct = Math.max(1, Math.round(eff * 100));
   const isActual = zoomMode === 'manual' && Math.abs(zoomScale - 1) < 0.001;
-  btnZoomFit.textContent = zoomMode === 'fit' ? 'Fit' : pct + '%';
-  btnZoomFit.setAttribute('data-tip', zoomMode === 'fit' ? 'Fit (' + pct + '%) · ⌘0' : 'Fit to Window (⌘0)');
+  btnZoomFit.textContent = zoomMode === 'fit' ? t('preview.zoomFit', null, 'Fit') : pct + '%';
+  btnZoomFit.setAttribute(
+    'data-tip',
+    zoomMode === 'fit'
+      ? t('preview.zoomFitPctTip', { pct }, 'Fit (' + pct + '%) · ⌘0')
+      : t('preview.zoomFitTip', null, 'Fit to Window (⌘0)')
+  );
+  btnZoomFit.setAttribute('aria-label', t('preview.zoomFitTip', null, 'Fit to Window (⌘0)'));
   btnZoomActual.classList.toggle('active', isActual);
-  btnZoomActual.setAttribute('data-tip', isActual ? 'Actual Size 1:1 (Click for Fit)' : 'Actual Size 1:1 (⌘1)');
+  btnZoomActual.setAttribute(
+    'data-tip',
+    isActual
+      ? t('preview.zoomActualActiveTip', null, 'Actual Size 1:1 (Click for Fit)')
+      : t('preview.zoomActualTip', null, 'Actual Size 1:1 (⌘1)')
+  );
+  btnZoomActual.setAttribute('aria-label', t('preview.zoomActualTip', null, 'Actual Size 1:1 (⌘1)'));
   btnZoomOut.disabled = eff <= ZOOM_STOPS[0] + 0.01;
   btnZoomIn.disabled = eff >= ZOOM_STOPS[ZOOM_STOPS.length - 1] - 0.01;
   bezelWrapEl.classList.toggle('pan-ready', spacePanKey && isStageOverflowing());
@@ -1260,7 +1380,7 @@ function fitCanvas(preserveCenter) {
 function setZoomFit(silent) {
   zoomMode = 'fit';
   fitCanvas(false);
-  if (!silent) toast('Fit to Window');
+  if (!silent) toast(t('preview.zoomFitToast', null, 'Fit to Window'));
 }
 
 function setZoomScale(next, label) {
@@ -1273,17 +1393,18 @@ function setZoomScale(next, label) {
 
 function stepZoom(dir) {
   const eff = effectiveZoomScale();
+  const actualToast = t('preview.zoomActualToast', null, 'Actual Size (1:1)');
   if (dir > 0) {
     const next = ZOOM_STOPS.find((s) => s > eff + 0.025) ?? ZOOM_STOPS[ZOOM_STOPS.length - 1];
     if (Math.abs(next - eff) < 0.01 && zoomMode === 'manual') return;
-    setZoomScale(next, Math.abs(next - 1) < 0.001 ? 'Actual Size (1:1)' : Math.round(next * 100) + '%');
+    setZoomScale(next, Math.abs(next - 1) < 0.001 ? actualToast : Math.round(next * 100) + '%');
   } else {
     let prev = ZOOM_STOPS[0];
     for (let i = ZOOM_STOPS.length - 1; i >= 0; i--) {
       if (ZOOM_STOPS[i] < eff - 0.025) { prev = ZOOM_STOPS[i]; break; }
     }
     if (Math.abs(prev - eff) < 0.01 && zoomMode === 'manual') return;
-    setZoomScale(prev, Math.abs(prev - 1) < 0.001 ? 'Actual Size (1:1)' : Math.round(prev * 100) + '%');
+    setZoomScale(prev, Math.abs(prev - 1) < 0.001 ? actualToast : Math.round(prev * 100) + '%');
   }
 }
 
@@ -1291,7 +1412,7 @@ function toggleZoomActual() {
   if (zoomMode === 'manual' && Math.abs(zoomScale - 1) < 0.001) {
     setZoomFit(false);
   } else {
-    setZoomScale(1, 'Actual Size (1:1)');
+    setZoomScale(1, t('preview.zoomActualToast', null, 'Actual Size (1:1)'));
   }
 }
 
@@ -1488,7 +1609,7 @@ window.addEventListener('pagehide', () => {
 async function refreshState(forceAttach) {
   try {
     if (forceAttach) {
-      subEl.textContent = 'Connecting…';
+      subEl.textContent = t('preview.connecting', null, 'Connecting…');
       await window.orca.plugin.request('preview.open', {}, { timeoutMs: 45000 });
     }
     const want = document.visibilityState !== 'hidden';
@@ -1509,7 +1630,7 @@ async function refreshState(forceAttach) {
       clearFrameWatchdog();
     }
   } catch (e) {
-    applyState({ active: false, error: e.message || 'Failed to connect' });
+    applyState({ active: false, error: e.message || t('preview.unavailableTitle', null, 'Failed to connect') });
   }
 }
 
@@ -1519,15 +1640,15 @@ async function sendInput(payload, retried) {
     if (!res || !res.ok) {
       if (res && res.code === 'emulator_input_blocked') {
         blockedBanner.classList.add('show');
-        toast('Touch blocked by Xcode Device Hub — click Unlock Touch');
+        toast(t('preview.touchBlockedToast', null, 'Touch blocked by Xcode Device Hub — click Unlock Touch'));
       } else {
-        toast((res && res.error) || 'Input failed');
+        toast((res && res.error) || t('preview.inputFailed', null, 'Input failed'));
       }
       return false;
     }
     if (payload.action === 'unblock') {
       blockedBanner.classList.remove('show');
-      toast('Touch unlocked');
+      toast(t('preview.touchUnlocked', null, 'Touch unlocked'));
       void syncSubscription(true, true);
     }
     return true;
@@ -1537,7 +1658,7 @@ async function sendInput(payload, retried) {
       await new Promise((r) => setTimeout(r, waitMs));
       return sendInput(payload, true);
     }
-    toast(e.message || 'Input error');
+    toast(e.message || t('preview.inputFailed', null, 'Input error'));
     return false;
   }
 }
@@ -1730,30 +1851,35 @@ bezelWrapEl.addEventListener('wheel', (ev) => {
   }
 }, { passive: false });
 
-const BUTTON_LABELS = {
-  home: 'Home',
-  app_switcher: 'App Switcher',
-  lock: 'Lock',
-  siri: 'Siri',
-  back: 'Back',
-  recents: 'Recents',
-  power: 'Power',
-  volume_up: 'Volume Up',
-  volume_down: 'Volume Down',
-  menu: 'Back',
-  select: 'Select',
-  up: 'Up',
-  down: 'Down',
-  left: 'Left',
-  right: 'Right',
-  play_pause: 'Play / Pause'
-};
+function buttonLabel(name) {
+  const map = {
+    home: ['preview.home', 'Home'],
+    app_switcher: ['preview.appSwitcher', 'App Switcher'],
+    lock: ['preview.lock', 'Lock'],
+    siri: ['', 'Siri'],
+    back: ['preview.back', 'Back'],
+    recents: ['preview.recents', 'Recents'],
+    power: ['preview.power', 'Power'],
+    volume_up: ['preview.volumeUp', 'Volume Up'],
+    volume_down: ['preview.volumeDown', 'Volume Down'],
+    menu: ['preview.back', 'Back'],
+    select: ['preview.select', 'Select'],
+    up: ['preview.up', 'Up'],
+    down: ['preview.down', 'Down'],
+    left: ['preview.left', 'Left'],
+    right: ['preview.right', 'Right'],
+    play_pause: ['preview.playPause', 'Play/Pause']
+  };
+  const hit = map[name];
+  if (!hit) return name;
+  return hit[0] ? t(hit[0], null, hit[1]) : hit[1];
+}
 
 for (const btn of document.querySelectorAll('[data-btn]')) {
   btn.addEventListener('click', () => {
     morePopEl.classList.remove('show');
     const name = btn.getAttribute('data-btn');
-    toast(BUTTON_LABELS[name] || name);
+    toast(buttonLabel(name));
     void sendInput({ action: 'button', name });
   });
 }
@@ -1766,9 +1892,11 @@ for (const btn of document.querySelectorAll('[data-action="rotate"]')) {
     const next = orientation === 'portrait'
       ? (duoInner ? 'landscape_right' : 'landscape_left')
       : 'portrait';
+    const portLabel = t('preview.portrait', null, 'Portrait');
+    const landLabel = t('preview.landscape', null, 'Landscape');
     const label = duoInner
-      ? (next === 'portrait' ? 'Landscape' : 'Portrait')
-      : (next === 'portrait' ? 'Portrait' : 'Landscape');
+      ? (next === 'portrait' ? landLabel : portLabel)
+      : (next === 'portrait' ? portLabel : landLabel);
     toast(label);
     const ok = await sendInput({ action: 'rotate', orientation: next });
     if (ok) {
@@ -1785,7 +1913,13 @@ for (const btn of duoPoseBtns) {
   btn.addEventListener('click', async () => {
     const angle = Number(btn.getAttribute('data-pose'));
     updateHingeUI(angle);
-    toast(angle <= 15 ? 'Closed (0°)' : angle >= 165 ? 'Open (180°)' : 'Partially Open (' + angle + '°)');
+    toast(
+      angle <= 15
+        ? t('preview.poseClosedToast', null, 'Closed (0°)')
+        : angle >= 165
+          ? t('preview.poseOpenToast', null, 'Open (180°)')
+          : t('preview.posePartialToast', { deg: angle }, 'Partially Open (' + angle + '°)')
+    );
     await sendInput({ action: 'fold', angle });
   });
 }
@@ -1803,7 +1937,7 @@ hingeSliderEl.addEventListener('change', () => {
   clearTimeout(hingeDebounce);
   const angle = Number(hingeSliderEl.value);
   updateHingeUI(angle);
-  toast('Hinge ' + angle + '°');
+  toast(t('preview.hingeToast', { deg: angle }, 'Hinge ' + angle + '°'));
   void sendInput({ action: 'fold', angle });
 });
 
@@ -1825,16 +1959,16 @@ async function captureScreenshot() {
         mimeType: 'image/png',
         data: bytes
       });
-      if (res && res.status === 'saved') toast('Saved screenshot');
+      if (res && res.status === 'saved') toast(t('preview.savedScreenshot', null, 'Saved screenshot'));
     } else {
       const a = document.createElement('a');
       a.href = dataUrl;
       a.download = name;
       a.click();
-      toast('Saved screenshot');
+      toast(t('preview.savedScreenshot', null, 'Saved screenshot'));
     }
   } catch (e) {
-    toast((e && e.message) || 'Screenshot failed');
+    toast((e && e.message) || t('preview.screenshotFailed', null, 'Screenshot failed'));
   }
 }
 for (const btn of document.querySelectorAll('[data-action="screenshot"]')) {
@@ -1848,10 +1982,10 @@ btnQuality.addEventListener('click', async () => {
   quality = next;
   updateQualityButton();
   const desc = {
-    auto: 'Auto Retina (720p motion + Full static)',
-    fast: 'Fast · Low Bandwidth (560p)',
-    hd: '1080p HD',
-    full: 'Full Native Retina'
+    auto: t('preview.qualityAutoTip', null, 'Auto Retina (720p motion + Full static)'),
+    fast: t('preview.qualityFastTip', null, 'Fast · Low Bandwidth (560p)'),
+    hd: t('preview.qualityHdTip', null, '1080p HD'),
+    full: t('preview.qualityFullTip', null, 'Full Native Retina')
   }[next];
   toast(desc);
   const ok = await sendInput({ action: 'quality', preset: next });
@@ -1863,7 +1997,7 @@ btnQuality.addEventListener('click', async () => {
 
 btnAppearance.addEventListener('click', async () => {
   const next = appearance === 'dark' ? 'light' : 'dark';
-  toast(next === 'dark' ? 'Dark Appearance' : 'Light Appearance');
+  toast(next === 'dark' ? t('preview.darkAppearance', null, 'Dark Appearance') : t('preview.lightAppearance', null, 'Light Appearance'));
   const ok = await sendInput({ action: 'appearance', style: next });
   if (ok) {
     appearance = next;
@@ -1903,15 +2037,17 @@ function closeDevicePopover() {
 }
 
 function renderDevicePopover() {
-  const hostLabel = previewDevicesHost || (current && current.host) || '';
-  devPopTitleEl.textContent = hostLabel ? 'Simulators · ' + hostLabel : 'Simulators';
+  const rawHost = previewDevicesHost || (current && current.host) || '';
+  const hostLabel = rawHost ? displayHost(rawHost) : '';
+  const simsTitle = t('preview.simulators', null, 'Simulators');
+  devPopTitleEl.textContent = hostLabel ? simsTitle + ' · ' + hostLabel : simsTitle;
   btnDevRefresh.classList.toggle('spinning', devicesLoading);
   if (devicesLoading && !previewDevices.length) {
-    devPopListEl.innerHTML = '<div class="dev-pop-empty">Loading simulators…</div>';
+    devPopListEl.innerHTML = '<div class="dev-pop-empty">' + escHtml(t('preview.loadingSims', null, 'Loading simulators…')) + '</div>';
     return;
   }
   if (!previewDevices.length) {
-    devPopListEl.innerHTML = '<div class="dev-pop-empty">' + escHtml(devicesError || 'No simulators or emulators available.') + '</div>';
+    devPopListEl.innerHTML = '<div class="dev-pop-empty">' + escHtml(devicesError || t('preview.noSims', null, 'No simulators or emulators available.')) + '</div>';
     return;
   }
   const activeUdid = current && current.active ? current.udid : '';
@@ -1921,7 +2057,10 @@ function renderDevicePopover() {
     const selected = Boolean((activeUdid && d.udid === activeUdid) || (!activeUdid && activeName && d.name === activeName));
     const live = d.state === 'booted' || d.state === 'connected';
     const osPrefix = d.platform === 'android' ? 'Android' : d.osFamily === 'tvos' ? 'tvOS' : 'iOS';
-    const meta = [d.os ? osPrefix + ' ' + d.os : osPrefix, live ? (d.state === 'connected' ? 'Connected' : 'Booted') : 'Shutdown'].join(' · ');
+    const stateLabel = live
+      ? (d.state === 'connected' ? t('dev.connected', null, 'Connected') : t('dev.booted', null, 'Booted'))
+      : t('dev.shutdown', null, 'Shutdown');
+    const meta = [d.os ? osPrefix + ' ' + d.os : osPrefix, stateLabel].join(' · ');
     return `<button type="button" class="dev-item${selected ? ' selected' : ''}" role="option" aria-selected="${selected ? 'true' : 'false'}" data-dev-idx="${idx}" ${switchingDevice ? 'disabled' : ''}>
       <span class="dev-item-left">
         <span class="dev-item-ico">${deviceIconSvg(d)}</span>
@@ -1950,7 +2089,7 @@ async function loadPreviewDevices(refresh) {
     previewWorkspaceKey = (res && res.workspaceKey) || '';
     devicesError = (res && res.error) || '';
   } catch (e) {
-    devicesError = (e && e.message) || 'Could not load simulators';
+    devicesError = (e && e.message) || t('preview.loadSimsFailed', null, 'Could not load simulators');
   } finally {
     devicesLoading = false;
     renderDevicePopover();
@@ -1963,14 +2102,14 @@ async function switchToDevice(dev) {
   if (current && current.active && current.udid && current.udid === dev.udid) return;
   switchingDevice = true;
   const booting = dev.state !== 'booted' && dev.state !== 'connected';
-  toast(booting ? 'Booting ' + dev.name + '…' : 'Switching to ' + dev.name + '…');
+  toast(booting ? t('preview.bootingName', { name: dev.name }, 'Booting ' + dev.name + '…') : t('preview.switchingName', { name: dev.name }, 'Switching to ' + dev.name + '…'));
   hasFrame = false;
   lastFrameData = null;
   zoomMode = 'fit';
   zoomScale = 1;
   syncFrameVisibility();
   titleEl.textContent = dev.name;
-  subEl.textContent = booting ? 'Booting…' : 'Switching…';
+  subEl.textContent = booting ? t('preview.booting', null, 'Booting…') : t('preview.switching', null, 'Switching…');
   emptyEl.style.display = 'none';
   bezelWrapEl.classList.add('visible');
   try {
@@ -1978,14 +2117,14 @@ async function switchToDevice(dev) {
     if (previewWorkspaceKey) payload.key = previewWorkspaceKey;
     const res = await window.orca.plugin.request('preview.open', payload, { timeoutMs: 50000 });
     if (res && res.attached === false) {
-      toast(res.message || 'Could not switch simulator');
+      toast(res.message || t('preview.switchFailed', null, 'Could not switch simulator'));
       await refreshState(false);
     } else {
       await refreshState(false);
       if (res && res.message && !current?.active) toast(res.message);
     }
   } catch (e) {
-    toast((e && e.message) || 'Switch failed');
+    toast((e && e.message) || t('preview.switchFailed', null, 'Switch failed'));
     await refreshState(false);
   } finally {
     switchingDevice = false;
@@ -2053,7 +2192,7 @@ kbdPopEl.addEventListener('submit', (ev) => {
   const text = typeInputEl.value;
   if (!text) return;
   typeInputEl.value = '';
-  toast('Sent text');
+  toast(t('preview.sentText', null, 'Sent text'));
   void sendInput({ action: 'type', text });
 });
 typeInputEl.addEventListener('keydown', (ev) => {
@@ -2100,7 +2239,7 @@ window.addEventListener('keydown', (ev) => {
   const btn = map[ev.key];
   if (!btn) return;
   ev.preventDefault();
-  toast(BUTTON_LABELS[btn] || btn);
+  toast(buttonLabel(btn));
   void sendInput({ action: 'button', name: btn });
 });
 window.addEventListener('keyup', (ev) => {
@@ -2118,7 +2257,7 @@ window.addEventListener('blur', () => {
 
 document.getElementById('btn-connect').addEventListener('click', () => void refreshState(true));
 document.getElementById('btn-refresh').addEventListener('click', () => {
-  toast('Reconnecting…');
+  toast(t('preview.reconnecting', null, 'Reconnecting…'));
   void refreshState(true);
 });
 btnPop.addEventListener('click', () => {
@@ -2127,7 +2266,7 @@ btnPop.addEventListener('click', () => {
   }
 });
 document.getElementById('btn-unblock').addEventListener('click', () => {
-  toast('Unlocking touch input…');
+  toast(t('preview.unlockingTouch', null, 'Unlocking touch input…'));
   void sendInput({ action: 'unblock' });
 });
 
@@ -2147,7 +2286,7 @@ window.orca.on('theme', ({ colorScheme }) => {
   document.documentElement.classList.toggle('dark', colorScheme !== 'light');
 });
 
-void refreshState(false);
+void Promise.all([initI18n(), refreshState(false)]);
 </script>
 </body>
 </html>

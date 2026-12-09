@@ -11,6 +11,7 @@ Build, run, and interactively preview iOS, tvOS, and Android apps across **local
 - **Adaptive LAN & WAN Streaming** — Server-side macOS ImageIO hardware-subsampled JPEG scaling (`Auto`, `Fast 560p`, `1080p`, `Full`) with idle frame deduplication (0 network traffic while static) and automatic congestion step-down (`720p → 560p → 420p`) over VPN, cellular, or HTTPS reverse proxies (`X-Accel-Buffering: no`).
 - **Foldable iPhone Duo & Multi-Target Support** — Automatic inner/outer display orientation sync, hinge fold/unfold angle controls, floating multi-target (`iOS` / `tvOS` / `macOS`) & `Debug` / `Release` switchers, and instant (~4 ms) disk-first Xcode `.xcscheme` / `project.pbxproj` discovery.
 - **Xcode 27 Physical Devices & Live Logs** — Supports Xcode 27 `devicectl` `properties.*` & legacy schemas, USB-before-Wi-Fi priority, actionable diagnostics (locked screen, Developer Mode off, untrusted certificate, unpaired), live build log streaming, and inline device console logs.
+- **One-Click Remote Setup & 11-Language Localization** — Detects newly paired remote Macs with opt-in per-host guided setup (isolated per-Mac tokens in `remote.hosts`), built-in `Remote Bridge` toggle & copy-token card, and full UI localization synced 1:1 with all **11 Orca Desktop languages** (`en`, `zh`, `zh-Hant`, `ko`, `ja`, `es`, `fr`, `pt`, `ru`, `tr`, `de`).
 - **One-Click Fix with AI** — Sends extracted multi-line compiler errors or `.ips` crash summaries straight to the active Orca worktree's AI coding agent and focuses the workspace.
 
 ## Screenshots
@@ -41,15 +42,22 @@ When using a paired remote Mac host, install Angel MobileBridge on **both** mach
 
 ## Remote Mac Setup & Security
 
-### 1. Enable the Bridge Server on the remote Mac
+### 1. Guided Opt-In Setup (Recommended)
 
-Run the command **Angel MobileBridge: Enable Remote Bridge Server** from Orca's command palette, or via the CLI shim:
+When Angel MobileBridge is installed on both Macs and paired in Orca:
+
+1. Open the **Angel MobileBridge** sidebar on your desktop Mac — newly paired remote Macs appear with a quiet **Set up / Not now** card (also available anytime inside the collapsible **Remote Bridge** card at the bottom of the panel).
+2. Click **Set up** (or **Auto-Setup** on a remote workspace's connection card). Angel MobileBridge verifies the plugin is running on that Mac, enables its Bridge Server over Orca's paired channel, saves its Bearer Token per-host under `remote.hosts` (so multiple remote Macs never overwrite each other), and probes the connection.
+
+### 2. Manual Setup (Token & Bridge Server Card)
+
+You can also open the **Remote Bridge** card at the bottom of Angel MobileBridge on the remote Mac to enable the server, view its LAN URL, and copy the Bearer Token — or use Orca's command palette (**Angel MobileBridge: Enable Remote Bridge Server**) or the CLI shim:
 
 ```bash
-mobilebridge bridge enable
+"$(getconf DARWIN_USER_TEMP_DIR)orca-angel-mobilebridge/mobilebridge" bridge enable
 ```
 
-Copy the generated Bearer Token and configure it on your desktop Orca under **Settings → Angel MobileBridge → Remote Bridge Token** (or paste it directly into the inline setup card).
+(When `~/.local/bin` exists, Angel MobileBridge also refreshes a `~/.local/bin/mobilebridge` symlink automatically.)
 
 ### 2. Network & Transport Recommendations
 
@@ -73,7 +81,7 @@ Copy the generated Bearer Token and configure it on your desktop Orca under **Se
 
 ## CLI (`mobilebridge`)
 
-Angel MobileBridge writes a lightweight bash CLI shim (`$TMPDIR/orca-angel-mobilebridge/mobilebridge`) so scripts and coding agents can trigger builds that stay synced with Orca's UI and status bar:
+Angel MobileBridge writes a lightweight bash CLI shim to `"$(getconf DARWIN_USER_TEMP_DIR)orca-angel-mobilebridge/mobilebridge"` (and automatically symlinks `~/.local/bin/mobilebridge` when `~/.local/bin` exists) so scripts and coding agents can trigger builds that stay synced with Orca's UI and status bar:
 
 ```bash
 mobilebridge run [--ios | --android] [--device [NAME] | --simulator [NAME]] [--scheme NAME] [--configuration NAME] [--follow | --no-wait]
