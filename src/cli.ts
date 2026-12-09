@@ -1,6 +1,78 @@
 // The `mobilebridge` command for agents and scripts. It talks to the worker through files in a private
 // folder: it drops a request, the worker (which looks every second) answers with a file of shell
 // assignments the command sources, and writes another one when the run ends.
+import { lstat, mkdir, readlink, realpath, rm, symlink } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
+
+async function canonicalRoot(dir: string): Promise<string> {
+  return realpath(dir).catch(() => resolve(dir))
+}
+
+async function isManagedCliSymlink(
+  linkPath: string,
+  allowedWorkDir: string
+): Promise<{ exists: boolean; isSymlink: boolean; owned: boolean; target?: string }> {
+  const st = await lstat(linkPath).catch(() => null)
+  if (!st) return { exists: false, isSymlink: false, owned: false }
+  if (!st.isSymbolicLink()) return { exists: true, isSymlink: false, owned: false }
+  const rawTarget = await readlink(linkPath)
+  const resolvedTarget = resolve(dirname(linkPath), rawTarget)
+  const canonicalTarget = await realpath(resolvedTarget).catch(async () => {
+    const parent = await canonicalRoot(dirname(resolvedTarget))
+    return join(parent, basename(resolvedTarget))
+  })
+  const allowedDirs = [
+    await canonicalRoot(allowedWorkDir),
+    join(await canonicalRoot(tmpdir()), 'orca-angel-mobilebridge')
+  ]
+  const owned =
+    basename(resolvedTarget) === 'mobilebridge' &&
+    allowedDirs.some((root) => canonicalTarget === join(root, 'mobilebridge'))
+  return { exists: true, isSymlink: true, owned, target: rawTarget }
+}
+
+/** Opt-in installation of `~/.local/bin/mobilebridge` pointing to Angel MobileBridge's CLI shim.
+ *  Never overwrites regular files or symlinks pointing outside Angel MobileBridge's work directory. */
+export async function installCliSymlink(
+  cliPath: string,
+  allowedWorkDir: string,
+  localBinDir = join(homedir(), '.local', 'bin')
+): Promise<string> {
+  await mkdir(localBinDir, { recursive: true })
+  const linkPath = join(localBinDir, 'mobilebridge')
+  const state = await isManagedCliSymlink(linkPath, allowedWorkDir)
+  if (state.exists) {
+    if (!state.isSymlink) {
+      throw new Error(`${linkPath} already exists and is not a symlink; refusing to overwrite`)
+    }
+    if (!state.owned) {
+      throw new Error(
+        `${linkPath} points to ${state.target ?? 'another target'} outside Angel MobileBridge; refusing to overwrite`
+      )
+    }
+    await rm(linkPath, { force: true })
+  }
+  await symlink(cliPath, linkPath)
+  return `Installed CLI symlink: ${linkPath} → ${cliPath}`
+}
+
+/** Removes `~/.local/bin/mobilebridge` only if it is a symlink managed by Angel MobileBridge. */
+export async function removeCliSymlink(
+  allowedWorkDir: string,
+  localBinDir = join(homedir(), '.local', 'bin')
+): Promise<string> {
+  const linkPath = join(localBinDir, 'mobilebridge')
+  const state = await isManagedCliSymlink(linkPath, allowedWorkDir)
+  if (!state.exists) {
+    return `No CLI symlink found at ${linkPath}.`
+  }
+  if (!state.isSymlink || !state.owned) {
+    throw new Error(`${linkPath} is not managed by Angel MobileBridge; refusing to remove`)
+  }
+  await rm(linkPath, { force: true })
+  return `Removed CLI symlink: ${linkPath}`
+}
 
 /** The request a `mobilebridge` invocation leaves: one `key<TAB>value` per line. */
 export type CliRequest = {

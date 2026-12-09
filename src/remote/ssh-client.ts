@@ -3,7 +3,7 @@
 // tabs spawned for polling). Used automatically when the remote Bridge Server isn't reachable and
 // `remote.sshFallback` is enabled.
 import { createHash } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { chmod, lstat, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { exec, shellQuote } from '../exec'
@@ -21,12 +21,21 @@ import {
 } from '../platforms/ios-parse'
 import { summarizeCrashFile } from '../platforms'
 import type { Device, Platform, ProjectRef, RunPhase } from '../types'
-import type { RemoteBackend, RemoteRunPollResult, RemoteRunStartRequest, RemoteRunStartResult } from './types'
+import { isSafeSshTarget, type RemoteBackend, type RemoteRunPollResult, type RemoteRunStartRequest, type RemoteRunStartResult } from './types'
 
-const SSH_CONTROL_DIR = join(tmpdir(), 'orca-angel-mobilebridge-ssh')
+const SSH_UID = typeof process.getuid === 'function' ? String(process.getuid()) : 'user'
+const SSH_CONTROL_DIR = join(tmpdir(), `orca-angel-mobilebridge-ssh-${SSH_UID}`)
 
 async function controlPathFor(target: string): Promise<string> {
   await mkdir(SSH_CONTROL_DIR, { recursive: true, mode: 0o700 })
+  const st = await lstat(SSH_CONTROL_DIR)
+  if (!st.isDirectory() || st.isSymbolicLink()) {
+    throw new Error(`Unsafe SSH control directory: ${SSH_CONTROL_DIR}`)
+  }
+  if (typeof process.getuid === 'function' && st.uid !== process.getuid()) {
+    throw new Error(`SSH control directory is not owned by current user: ${SSH_CONTROL_DIR}`)
+  }
+  await chmod(SSH_CONTROL_DIR, 0o700)
   const hash = createHash('sha1').update(target).digest('hex').slice(0, 14)
   return join(SSH_CONTROL_DIR, `cm-${hash}.sock`)
 }
@@ -43,6 +52,9 @@ export class SshClient implements RemoteBackend {
   private controlPathPromise: Promise<string> | undefined
 
   constructor(private readonly target: string, label?: string) {
+    if (!isSafeSshTarget(target)) {
+      throw new Error(`Invalid SSH target: ${target}`)
+    }
     this.label = label ?? target
   }
 
@@ -61,6 +73,7 @@ export class SshClient implements RemoteBackend {
       '-o', 'ControlMaster=auto',
       '-o', 'ControlPersist=120',
       '-o', `ControlPath=${sock}`,
+      '--',
       this.target
     ]
   }
@@ -80,7 +93,7 @@ export class SshClient implements RemoteBackend {
   async close(): Promise<void> {
     if (!this.controlPathPromise) return
     const sock = await this.controlPathPromise
-    await exec('ssh', ['-O', 'exit', '-o', `ControlPath=${sock}`, this.target], { timeoutMs: 3_000 }).catch(
+    await exec('ssh', ['-O', 'exit', '-o', `ControlPath=${sock}`, '--', this.target], { timeoutMs: 3_000 }).catch(
       () => undefined
     )
   }
@@ -422,8 +435,8 @@ fi
     const script = `
 set -e
 WDIR="\${TMPDIR:-/tmp}"
-WDIR="\${WDIR%/}/orca-angel-mobilebridge"
-mkdir -p "$WDIR"
+WDIR="\${WDIR%/}/orca-angel-mobilebridge-$(id -u)"
+mkdir -p -m 700 "$WDIR"
 chmod 700 "$WDIR"
 SCRIPT="$WDIR/${scriptName}"
 printf '%s' '${scriptB64}' | base64 -d > "$SCRIPT"

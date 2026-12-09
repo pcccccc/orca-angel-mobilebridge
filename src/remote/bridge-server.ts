@@ -12,7 +12,7 @@ import {
   type ServerResponse
 } from 'node:http'
 import { homedir, hostname } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { exec } from '../exec'
 import { resolveOrcaBinary, worktreeSelector } from '../orca-cli'
 import {
@@ -71,6 +71,22 @@ function isLoopback(bind: string): boolean {
   return bind === '127.0.0.1' || bind === 'localhost' || bind === '::1'
 }
 
+function isAllowedLoopbackHost(hostHeader: string | undefined, port: number): boolean {
+  if (!hostHeader || port <= 0) return false
+  const normalized = hostHeader.trim().toLowerCase()
+  return (
+    normalized === `127.0.0.1:${port}` ||
+    normalized === `localhost:${port}` ||
+    normalized === `[::1]:${port}`
+  )
+}
+
+function isJsonContentType(header: string | undefined): boolean {
+  if (!header) return false
+  const mime = header.split(';')[0]?.trim().toLowerCase()
+  return mime === 'application/json'
+}
+
 function tokenMatches(expected: string, header: string | undefined): boolean {
   if (!expected || !header) return false
   const match = /^Bearer\s+(.+)$/i.exec(header.trim())
@@ -112,11 +128,23 @@ async function fileFor(workspacePath: string, kind: 'status' | 'build' | 'out'):
   return join(await workDir(), `${kind}-${hash}.${kind === 'status' ? 'txt' : 'log'}`)
 }
 
+async function canonicalizePath(filePath: string): Promise<string> {
+  try {
+    return await realpath(filePath)
+  } catch {
+    const abs = resolve(filePath)
+    const dir = await realpath(dirname(abs)).catch(() => dirname(abs))
+    return join(dir, basename(abs))
+  }
+}
+
 async function isAllowedLogPath(filePath: string): Promise<boolean> {
-  const target = await realpath(filePath).catch(() => resolve(filePath))
+  const target = await canonicalizePath(filePath)
+  const wdir = await workDir()
+  const diagDir = resolve(join(homedir(), 'Library/Logs/DiagnosticReports'))
   const allowedRoots = [
-    await realpath(await workDir()).catch(() => resolve(join(homedir(), 'tmp'))),
-    resolve(join(homedir(), 'Library/Logs/DiagnosticReports'))
+    await realpath(wdir).catch(() => resolve(wdir)),
+    await realpath(diagDir).catch(() => diagDir)
   ]
   return allowedRoots.some((root) => target === root || target.startsWith(`${root}/`))
 }
@@ -477,14 +505,17 @@ async function detectIosSimulatorOrientation(
 /** Starts the authenticated HTTP JSON-RPC Bridge Server on this host. */
 export async function startBridgeServer(config: BridgeServerConfig): Promise<BridgeServerHandle> {
   const bind = config.bind.trim() || '0.0.0.0'
-  if (!config.token && !isLoopback(bind)) {
-    throw new Error('Bridge Server requires a non-empty token when listening on a non-loopback address')
+  const token = config.token.trim()
+  if (!token) {
+    throw new Error('Bridge Server requires a non-empty token')
   }
 
   const previewSessions = new Map<string, PreviewSession>()
   const orientationByUdid = new Map<string, RemotePreviewOrientation>()
   const activeUpstreams = new Set<{ destroy(): void }>()
   const activeScalers = new Set<JpegScaler>()
+  const ownedPids = new Set<number>()
+  let boundPort = config.port
   // Pre-compile the native macOS ImageIO scaler once in the background so streams start hot.
   const warmupScaler = new JpegScaler()
   warmupScaler.warmup()
@@ -570,6 +601,13 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
           },
           outFile
         )
+        ownedPids.add(pid)
+        if (ownedPids.size > 256) {
+          for (const oldPid of ownedPids) {
+            if (oldPid !== pid && !isAlive(oldPid)) ownedPids.delete(oldPid)
+            if (ownedPids.size <= 256) break
+          }
+        }
         const follow = await followCommand(outFile, pid)
         const result: RemoteRunStartResult = { pid, statusFile, logFile, outFile, followCommand: follow }
         return result
@@ -581,16 +619,25 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
         const outPath = typeof params.outPath === 'string' ? params.outPath : undefined
         const lastRaw = typeof params.lastRaw === 'string' ? params.lastRaw : ''
         const includeLog = Boolean(params.includeLog)
+        if (statusFile && !(await isAllowedLogPath(statusFile))) {
+          throw Object.assign(new Error('statusFile is outside Angel MobileBridge logs'), { status: 403 })
+        }
+        if (logPath && !(await isAllowedLogPath(logPath))) {
+          throw Object.assign(new Error('logPath is outside Angel MobileBridge logs'), { status: 403 })
+        }
+        if (outPath && !(await isAllowedLogPath(outPath))) {
+          throw Object.assign(new Error('outPath is outside Angel MobileBridge logs'), { status: 403 })
+        }
         const rawStatus = statusFile ? (await readFile(statusFile, 'utf8').catch(() => '')).trim() : ''
         const alive = pid ? isAlive(pid) : false
         const result: RemoteRunPollResult = { alive, rawStatus }
         const currentPhase = rawStatus.split(':')[0] as RunPhase
         if ((includeLog || isActive(currentPhase)) && (outPath || logPath)) {
           let rawTail = ''
-          if (outPath && (await isAllowedLogPath(outPath))) {
+          if (outPath) {
             rawTail = await readFileTail(outPath, 24_576).catch(() => '')
           }
-          if (!rawTail && logPath && (await isAllowedLogPath(logPath))) {
+          if (!rawTail && logPath) {
             rawTail = await readFileTail(logPath, 24_576).catch(() => '')
           }
           const formatted = formatLiveLog(rawTail)
@@ -606,7 +653,7 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
               result.errors = extractBuildErrors(log)
               result.logTail = logTail(log)
             }
-          } else if (phase === 'crashed' && detail) {
+          } else if (phase === 'crashed' && detail && (await isAllowedLogPath(detail))) {
             result.crashPath = detail
             const text = await readFile(detail, 'utf8').catch(() => '')
             if (text) {
@@ -624,7 +671,13 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
       }
       case 'run.stop': {
         const pid = Number(params.pid)
-        if (Number.isFinite(pid) && pid > 0) stopProcessGroup(pid)
+        if (!Number.isInteger(pid) || pid <= 0) {
+          throw Object.assign(new Error('Invalid pid'), { status: 400 })
+        }
+        if (!ownedPids.has(pid)) {
+          throw Object.assign(new Error('PID is not owned by this Bridge Server'), { status: 403 })
+        }
+        stopProcessGroup(pid)
         return { stopped: true }
       }
       case 'log.read': {
@@ -1034,12 +1087,16 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
 
   const server: Server = createServer(async (req, res) => {
     try {
+      if (isLoopback(bind) && !isAllowedLoopbackHost(req.headers.host, boundPort)) {
+        sendJson(res, 403, { ok: false, error: 'Forbidden Host header for loopback Bridge Server' })
+        return
+      }
       const url = new URL(req.url ?? '/', 'http://localhost')
       if (url.pathname.startsWith('/preview/')) {
         const handled = await handlePreviewRoute(req, res, url)
         if (handled) return
       }
-      if (config.token && !tokenMatches(config.token, req.headers.authorization)) {
+      if (!tokenMatches(token, req.headers.authorization)) {
         sendJson(res, 401, { ok: false, error: 'Invalid or missing bridge token' })
         return
       }
@@ -1048,6 +1105,10 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
         return
       }
       if (req.method === 'POST' && url.pathname === '/rpc') {
+        if (!isJsonContentType(req.headers['content-type'])) {
+          sendJson(res, 415, { ok: false, error: 'Content-Type must be application/json' })
+          return
+        }
         const text = await readBody(req)
         const parsed = JSON.parse(text || '{}') as { method?: string; params?: Record<string, unknown> }
         if (!parsed.method || typeof parsed.method !== 'string') {
@@ -1076,12 +1137,13 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
     server.once('error', rejectListen)
     server.listen(config.port, bind, () => {
       server.removeListener('error', rejectListen)
+      const a = server.address()
+      if (typeof a === 'object' && a) boundPort = a.port
       resolveListen()
     })
   })
 
-  const addr = server.address()
-  const actualPort = typeof addr === 'object' && addr ? addr.port : config.port
+  const actualPort = boundPort
   const address = `http://${bind}:${actualPort}`
   config.log?.(`bridge server listening on ${address}`)
 

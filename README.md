@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <code>v1.0.0</code> &nbsp;·&nbsp;
+  <code>v1.0.1</code> &nbsp;·&nbsp;
   <code>MIT License</code> &nbsp;·&nbsp;
   <code>iOS · tvOS · Android</code> &nbsp;·&nbsp;
   <code>iPhone Duo</code> &nbsp;·&nbsp;
@@ -26,7 +26,7 @@
   <a href="#gallery">Gallery</a> &nbsp;·&nbsp;
   <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
   <a href="#remote-mac-setup--security">Remote Bridge</a> &nbsp;·&nbsp;
-  <a href="#compatibility-matrix-v100">Compatibility</a> &nbsp;·&nbsp;
+  <a href="#compatibility-matrix-v101">Compatibility</a> &nbsp;·&nbsp;
   <a href="#roadmap">Roadmap</a> &nbsp;·&nbsp;
   <a href="#reference">CLI &amp; Settings</a>
 </p>
@@ -102,10 +102,10 @@ When Angel MobileBridge is installed on both Macs and paired in Orca:
 On the remote Mac, open **Angel MobileBridge → Remote Bridge › → Share This Mac**, flip **Allow remote builds & previews**, and copy the LAN address and Bearer Token directly from the recessed token field. You can also run Orca's command palette (**Angel MobileBridge: Enable Remote Bridge Server**) or the CLI shim:
 
 ```bash
-"$(getconf DARWIN_USER_TEMP_DIR)orca-angel-mobilebridge/mobilebridge" bridge enable
+"$(getconf DARWIN_USER_TEMP_DIR)orca-angel-mobilebridge-$(id -u)/mobilebridge" bridge enable
 ```
 
-*(When `~/.local/bin` exists, Angel MobileBridge automatically refreshes a `~/.local/bin/mobilebridge` symlink on startup.)*
+*(Optional: run the **Angel MobileBridge: Install CLI Symlink** command in Orca to opt into creating `~/.local/bin/mobilebridge`, and **Remove CLI Symlink** to cleanly remove it.)*
 
 ### 3. Network & Transport Recommendations
 
@@ -113,7 +113,7 @@ On the remote Mac, open **Angel MobileBridge → Remote Bridge › → Share Thi
 - **Over the Internet / Orca Relay**: Bridge Server requires a directly reachable endpoint. Use **Tailscale / WireGuard** (e.g. `http://100.x.y.z:47821`) or an **HTTPS reverse proxy** such as Tailscale Serve, Caddy, or Cloudflare Tunnel (e.g. `https://mac-studio.example.ts.net`), and configure it inline via **Remote Bridge › → ···** or `remote.hosts`.
 
 > [!IMPORTANT]
-> **Security Note**: Bridge Server enforces Bearer Token authentication on all non-loopback binds (`0.0.0.0`), but speaks plain HTTP natively. **Never expose plain HTTP port `47821` directly to the public internet** — always tunnel through Tailscale, WireGuard, SSH, or a TLS-terminating reverse proxy.
+> **Security Note**: Bridge Server always enforces Bearer Token authentication (including on loopback binds, with `Host` and `Content-Type` validation), but speaks plain HTTP natively. **Never expose plain HTTP port `47821` directly to the public internet** — always tunnel through Tailscale, WireGuard, SSH, or a TLS-terminating reverse proxy.
 
 ## 11-Language Localization
 
@@ -123,7 +123,7 @@ Both **Angel MobileBridge** and **Device Preview** automatically follow Orca Des
 |:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | `en` | `zh` | `zh-Hant` | `ko` | `ja` | `es` | `fr` | `pt` | `ru` | `tr` | `de` |
 
-## Compatibility Matrix (`v1.0.0`)
+## Compatibility Matrix (`v1.0.1`)
 
 | Capability | Status | Notes |
 |---|---|---|
@@ -160,7 +160,7 @@ Planned improvements currently in progress and next up:
 <details>
 <summary><strong>CLI Reference (<code>mobilebridge</code>)</strong></summary>
 
-Angel MobileBridge writes a lightweight bash CLI shim to `"$(getconf DARWIN_USER_TEMP_DIR)orca-angel-mobilebridge/mobilebridge"` (and automatically symlinks `~/.local/bin/mobilebridge` when `~/.local/bin` exists) so scripts and coding agents can trigger builds that stay synced with Orca's UI and status bar:
+Angel MobileBridge writes a lightweight bash CLI shim inside its per-user `0700` work folder (`"$(getconf DARWIN_USER_TEMP_DIR)orca-angel-mobilebridge-$(id -u)/mobilebridge"`). Run **Angel MobileBridge: Install CLI Symlink** if you want an opt-in `~/.local/bin/mobilebridge` symlink on your `PATH`, so scripts and coding agents can trigger builds that stay synced with Orca's UI and status bar:
 
 ```bash
 mobilebridge run [--ios | --android] [--device [NAME] | --simulator [NAME]] [--scheme NAME] [--configuration NAME] [--follow | --no-wait]
@@ -185,7 +185,7 @@ mobilebridge bridge disable
 | `bridge.server.token` | `""` | Bearer token required by remote clients |
 | `remote.bridgePort` | `47821` | Default Bridge port on paired remote hosts |
 | `remote.bridgeToken` | `""` | Default Bearer token for paired remote hosts |
-| `remote.sshFallback` | `true` | Automatically fall back to passwordless SSH if Bridge is unreachable |
+| `remote.sshFallback` | `false` | Opt-in automatic fallback to passwordless SSH if Bridge is unreachable |
 | `remote.sshUser` | `""` | Optional SSH username for fallback connections |
 | `remote.hosts` | `""` | Per-host overrides (JSON or `env = https://host` / `ssh://user@host` lines) |
 

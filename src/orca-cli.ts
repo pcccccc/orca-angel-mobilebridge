@@ -4,6 +4,7 @@
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { exec } from './exec'
+import { isSafeHostname } from './remote/types'
 import type { AppleOsFamily, Device, RemoteEnvironment, WorkspaceInfo } from './types'
 
 type OrcaJsonEnvelope<T> = {
@@ -111,7 +112,7 @@ export function parseEnvironmentHost(
     if (!entry.endpoint) continue
     try {
       const url = new URL(entry.endpoint)
-      if (url.hostname) return url.hostname
+      if (isSafeHostname(url.hostname)) return url.hostname
     } catch {
       // Ignore malformed endpoint strings.
     }
@@ -153,7 +154,7 @@ export async function listEnvironments(force = false): Promise<RemoteEnvironment
   if (!force && envCache && Date.now() - envCache.at < CACHE_TTL_MS) return envCache.items
   const res = await runOrcaJson<{ environments?: RawEnvironment[] }>(['environment', 'list'])
   const items: RemoteEnvironment[] = (res?.environments ?? []).map((e) => {
-    const host = parseEnvironmentHost(e.endpoints, e.preferredEndpointId) ?? (/^[\w.-]+$/.test(e.name) ? e.name : undefined)
+    const host = parseEnvironmentHost(e.endpoints, e.preferredEndpointId) ?? (isSafeHostname(e.name.trim()) ? e.name.trim() : undefined)
     return host ? { id: e.id, name: e.name, host } : { id: e.id, name: e.name }
   })
   envCache = { at: Date.now(), items }
@@ -343,7 +344,7 @@ export function parseBridgeEnableOutput(raw: string): { token?: string; address?
 }
 
 export const REMOTE_BRIDGE_ENABLE_CMD =
-  'sh -c \'C="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)orca-angel-mobilebridge/mobilebridge"; [ -x "$C" ] || C="${TMPDIR:-/tmp}/orca-angel-mobilebridge/mobilebridge"; [ -x "$C" ] || C="$HOME/.local/bin/mobilebridge"; if [ -x "$C" ]; then "$C" bridge enable; else printf "\\n__MB_%s__\\n" NOCLI; fi; printf "\\n__MB_%s__\\n" DONE\''
+  'sh -c \'U="$(id -u)"; C="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)orca-angel-mobilebridge-$U/mobilebridge"; [ -x "$C" ] || C="${TMPDIR:-/tmp}/orca-angel-mobilebridge-$U/mobilebridge"; [ -x "$C" ] || C="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)orca-angel-mobilebridge/mobilebridge"; [ -x "$C" ] || C="${TMPDIR:-/tmp}/orca-angel-mobilebridge/mobilebridge"; [ -x "$C" ] || C="$HOME/.local/bin/mobilebridge"; if [ -x "$C" ]; then "$C" bridge enable; else printf "\\n__MB_%s__\\n" NOCLI; fi; printf "\\n__MB_%s__\\n" DONE\''
 
 export const SENTINEL_DONE_RE = /(?:^|\n)__MB_DONE__(?:\n|$)/
 export const SENTINEL_NOCLI_RE = /(?:^|\n)__MB_NOCLI__(?:\n|$)/

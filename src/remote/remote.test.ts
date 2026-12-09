@@ -1,17 +1,22 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
+import { mkdir, mkdtemp, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { createServer, request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
+import { installCliSymlink, removeCliSymlink } from '../cli'
+import { workDir } from '../platforms/runner'
 import { BridgeClient } from './bridge-client'
 import { startBridgeServer } from './bridge-server'
 import { AdaptiveStreamController } from './jpeg-scaler'
 import { RemoteManager } from './manager'
 import { PreviewStreamPump } from './preview-pump'
+import { SshClient } from './ssh-client'
 import {
   DEFAULT_BRIDGE_PORT,
   RemoteAuthError,
   isRelayHost,
+  isSafeHostname,
+  isSafeSshTarget,
   parseHostOverrides,
   resolveRemoteTarget,
   type RemoteBackend,
@@ -540,4 +545,200 @@ test('isRelayHost and RemoteManager guide users when paired via Orca Relay', asy
   })
   assert.equal(overridden.viaRelay, undefined)
   assert.equal(overridden.bridgeUrl, 'https://office-mac.ts.net')
+})
+
+function rawHttp(
+  port: number,
+  opts: { method: string; path: string; headers?: Record<string, string>; body?: string }
+): Promise<{ status: number; body: string }> {
+  return new Promise((resolveReq, rejectReq) => {
+    const req = httpRequest(
+      { host: '127.0.0.1', port, method: opts.method, path: opts.path, headers: opts.headers },
+      (res) => {
+        const chunks: Buffer[] = []
+        res.on('data', (c: Buffer) => chunks.push(c))
+        res.on('end', () => resolveReq({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }))
+      }
+    )
+    req.on('error', rejectReq)
+    if (opts.body) req.write(opts.body)
+    req.end()
+  })
+}
+
+test('BridgeServer hardens loopback auth, Host header, Content-Type, run.poll paths, and owned PIDs', async () => {
+  // Empty tokens are rejected even on loopback binds.
+  for (const bind of ['127.0.0.1', 'localhost', '::1', '0.0.0.0']) {
+    await assert.rejects(() => startBridgeServer({ bind, port: 0, token: '' }), /requires a non-empty token/)
+  }
+
+  const dir = await mkdtemp(join(tmpdir(), 'mobilebridge-sec-test-'))
+  const prevWorkDir = process.env.ANGEL_MOBILEBRIDGE_WORKDIR
+  const prevRunner = process.env.ANGEL_MOBILEBRIDGE_RUNNER
+  process.env.ANGEL_MOBILEBRIDGE_WORKDIR = join(dir, 'work')
+  process.env.ANGEL_MOBILEBRIDGE_RUNNER = join(dir, 'runner.sh')
+  await writeFile(process.env.ANGEL_MOBILEBRIDGE_RUNNER, 'sleep 4\n')
+
+  const outsideSecret = join(dir, 'outside-secret.txt')
+  await writeFile(outsideSecret, 'TOP_SECRET_SHOULD_NOT_BE_READ\n')
+
+  const token = 'loopback-secret-tok'
+  const server = await startBridgeServer({ bind: '127.0.0.1', port: 0, token })
+  try {
+    // 1) DNS rebinding / unexpected Host header rejected on loopback.
+    const badHost = await rawHttp(server.port, {
+      method: 'GET',
+      path: '/health',
+      headers: { host: `evil.example:${server.port}`, authorization: `Bearer ${token}` }
+    })
+    assert.equal(badHost.status, 403)
+
+    // 2) Missing Bearer token rejected on loopback.
+    const noAuth = await rawHttp(server.port, {
+      method: 'POST',
+      path: '/rpc',
+      headers: { host: `127.0.0.1:${server.port}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ method: 'devices.list', params: {} })
+    })
+    assert.equal(noAuth.status, 401)
+
+    // 3) CORS-simple text/plain Content-Type rejected on POST /rpc even with valid Bearer token.
+    const plainCt = await rawHttp(server.port, {
+      method: 'POST',
+      path: '/rpc',
+      headers: {
+        host: `127.0.0.1:${server.port}`,
+        authorization: `Bearer ${token}`,
+        'content-type': 'text/plain'
+      },
+      body: JSON.stringify({ method: 'devices.list', params: {} })
+    })
+    assert.equal(plainCt.status, 415)
+
+    const client = new BridgeClient(server.address, token)
+
+    // 4) run.poll refuses statusFile/logPath/outPath outside workDir.
+    await assert.rejects(() => client.pollRun({ statusFile: outsideSecret }), /outside Angel MobileBridge logs/)
+    await assert.rejects(
+      () => client.pollRun({ statusFile: join(dir, 'work', 'status.txt'), logPath: outsideSecret }),
+      /outside Angel MobileBridge logs/
+    )
+    await assert.rejects(
+      () => client.pollRun({ statusFile: join(dir, 'work', 'status.txt'), outPath: outsideSecret }),
+      /outside Angel MobileBridge logs/
+    )
+
+    // 5) run.poll never reads crashed:<detail> when detail points outside allowed log roots.
+    await mkdir(join(dir, 'work'), { recursive: true, mode: 0o700 })
+    const validStatus = join(dir, 'work', 'status-crash.txt')
+    await writeFile(validStatus, `crashed:${outsideSecret}\n`)
+    const crashPoll = await client.pollRun({ statusFile: validStatus, lastRaw: 'running' })
+    assert.equal(crashPoll.crashPath, undefined)
+    assert.equal(crashPoll.crashSummary, undefined)
+
+    // 6) run.stop refuses arbitrary PIDs not started by this bridge instance.
+    await assert.rejects(() => client.stopRun(999_999), /not owned by this Bridge Server/)
+  } finally {
+    await server.close()
+    if (prevWorkDir === undefined) delete process.env.ANGEL_MOBILEBRIDGE_WORKDIR
+    else process.env.ANGEL_MOBILEBRIDGE_WORKDIR = prevWorkDir
+    if (prevRunner === undefined) delete process.env.ANGEL_MOBILEBRIDGE_RUNNER
+    else process.env.ANGEL_MOBILEBRIDGE_RUNNER = prevRunner
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('SSH target validation and SshClient block option injection', () => {
+  assert.equal(isSafeHostname('192.0.2.10'), true)
+  assert.equal(isSafeHostname('mac-mini.local'), true)
+  assert.equal(isSafeHostname('-oProxyCommand=id'), false)
+  assert.equal(isSafeHostname('bad host'), false)
+
+  assert.equal(isSafeSshTarget('dev@192.0.2.10'), true)
+  assert.equal(isSafeSshTarget('mac-mini.ts.net'), true)
+  assert.equal(isSafeSshTarget('-oProxyCommand=id'), false)
+  assert.equal(isSafeSshTarget('dev@-oProxyCommand=id'), false)
+  assert.equal(isSafeSshTarget('-baduser@192.0.2.10'), false)
+  assert.equal(isSafeSshTarget('dev@192.0.2.10 -oProxyCommand=id'), false)
+  assert.equal(isSafeSshTarget('dev@192.0.2.10\nwhoami'), false)
+
+  const parsedLines = parseHostOverrides(`
+    evil1 = -oProxyCommand=id
+    evil2 = ssh://-oProxyCommand=id
+    evil3 = dev@-host
+    good = ssh://dev@192.0.2.10
+  `)
+  assert.equal(parsedLines.evil1, undefined)
+  assert.equal(parsedLines.evil2, undefined)
+  assert.equal(parsedLines.evil3, undefined)
+  assert.deepEqual(parsedLines.good, { sshTarget: 'dev@192.0.2.10', mode: 'ssh' })
+
+  const parsedJson = parseHostOverrides(JSON.stringify({ evil: { sshTarget: '-oProxyCommand=id', mode: 'ssh' } }))
+  assert.equal(parsedJson.evil?.sshTarget, undefined)
+
+  const baseSettings: RemoteSettings = {
+    bridgePort: DEFAULT_BRIDGE_PORT,
+    bridgeToken: '',
+    sshFallback: false,
+    sshUser: '-oProxyCommand=id',
+    hosts: ''
+  }
+  const fromBadEnv = resolveRemoteTarget({ id: 'e1', name: '-oProxyCommand=id' }, baseSettings)
+  assert.equal(fromBadEnv.sshTarget, undefined)
+  assert.equal(fromBadEnv.bridgeUrl, undefined)
+
+  const fromBadUser = resolveRemoteTarget({ id: 'e2', name: '192.0.2.10', host: '192.0.2.10' }, baseSettings)
+  assert.equal(fromBadUser.sshTarget, '192.0.2.10')
+
+  assert.throws(() => new SshClient('-oProxyCommand=id'), /Invalid SSH target/)
+  assert.throws(() => new SshClient('dev@host -v'), /Invalid SSH target/)
+  const validClient = new SshClient('dev@192.0.2.10')
+  assert.equal(validClient.label, 'dev@192.0.2.10')
+})
+
+test('workDir creates a per-user 0700 directory', async () => {
+  const prev = process.env.ANGEL_MOBILEBRIDGE_WORKDIR
+  delete process.env.ANGEL_MOBILEBRIDGE_WORKDIR
+  try {
+    const dir = await workDir()
+    const uid = typeof process.getuid === 'function' ? String(process.getuid()) : 'user'
+    assert.ok(dir.endsWith(`orca-angel-mobilebridge-${uid}`), `unexpected workDir: ${dir}`)
+    const st = await stat(dir)
+    assert.equal(st.mode & 0o777, 0o700)
+  } finally {
+    if (prev !== undefined) process.env.ANGEL_MOBILEBRIDGE_WORKDIR = prev
+  }
+})
+
+test('installCliSymlink and removeCliSymlink only manage Angel MobileBridge symlinks', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mobilebridge-cli-link-test-'))
+  try {
+    const work = join(root, 'work')
+    const binDir = join(root, 'bin')
+    const cliPath = join(work, 'mobilebridge')
+    const foreignTarget = join(root, 'other-tool')
+    await mkdir(work, { recursive: true, mode: 0o700 })
+    await writeFile(cliPath, '#!/bin/bash\n')
+    await writeFile(foreignTarget, '#!/bin/bash\n')
+
+    // 1) Clean install + idempotent re-install + clean removal.
+    await installCliSymlink(cliPath, work, binDir)
+    assert.equal(await readlink(join(binDir, 'mobilebridge')), cliPath)
+    await installCliSymlink(cliPath, work, binDir)
+    await removeCliSymlink(work, binDir)
+
+    // 2) Refuses to overwrite or remove a regular file.
+    await writeFile(join(binDir, 'mobilebridge'), 'regular file')
+    await assert.rejects(() => installCliSymlink(cliPath, work, binDir), /not a symlink/)
+    await assert.rejects(() => removeCliSymlink(work, binDir), /not managed/)
+    await rm(join(binDir, 'mobilebridge'))
+
+    // 3) Refuses to overwrite or remove a foreign symlink.
+    await symlink(foreignTarget, join(binDir, 'mobilebridge'))
+    await assert.rejects(() => installCliSymlink(cliPath, work, binDir), /refusing to overwrite/)
+    await assert.rejects(() => removeCliSymlink(work, binDir), /not managed/)
+    assert.equal(await readlink(join(binDir, 'mobilebridge')), foreignTarget)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

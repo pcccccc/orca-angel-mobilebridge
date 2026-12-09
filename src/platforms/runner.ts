@@ -2,16 +2,25 @@
 // terminal, following its output, and stopping it.
 import { spawn } from 'node:child_process'
 import { closeSync, existsSync, openSync } from 'node:fs'
-import { chmod, mkdir, open, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, open, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { shellQuote } from '../exec'
 
-/** Where Angel MobileBridge keeps its runner script and status files. */
+/** Where Angel MobileBridge keeps its runner script and status files (per-user, 0o700). */
 export async function workDir(): Promise<string> {
   // Tests point it elsewhere (ANGEL_MOBILEBRIDGE_WORKDIR) so they never touch real runs' files.
-  const dir = process.env.ANGEL_MOBILEBRIDGE_WORKDIR || join(tmpdir(), 'orca-angel-mobilebridge')
-  await mkdir(dir, { recursive: true })
+  const uid = typeof process.getuid === 'function' ? String(process.getuid()) : 'user'
+  const dir = process.env.ANGEL_MOBILEBRIDGE_WORKDIR || join(tmpdir(), `orca-angel-mobilebridge-${uid}`)
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  const st = await lstat(dir)
+  if (!st.isDirectory() || st.isSymbolicLink()) {
+    throw new Error(`Unsafe work directory: ${dir}`)
+  }
+  if (typeof process.getuid === 'function' && st.uid !== process.getuid()) {
+    throw new Error(`Work directory is not owned by current user: ${dir}`)
+  }
+  await chmod(dir, 0o700)
   return dir
 }
 

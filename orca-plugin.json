@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "angel-mobilebridge",
   "name": "Angel MobileBridge",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Build, run, and interactively preview iOS, tvOS, and Android apps across local and remote Macs — simulators, foldable iPhone Duo, physical devices, live logs, and one-click AI build fixes.",
   "author": {
     "name": "pcccccc"
@@ -56,6 +56,14 @@
       {
         "id": "mobilebridge.bridge.status",
         "title": "Angel MobileBridge: Remote Bridge Status"
+      },
+      {
+        "id": "mobilebridge.cli.install",
+        "title": "Angel MobileBridge: Install CLI Symlink"
+      },
+      {
+        "id": "mobilebridge.cli.remove",
+        "title": "Angel MobileBridge: Remove CLI Symlink"
       }
     ],
     "keybindings": [
@@ -105,7 +113,7 @@
         "key": "bridge.server.token",
         "type": "string",
         "title": "Bridge Server Token",
-        "description": "Bearer token clients must send to access this machine's Remote Bridge Server (required unless bound to localhost).",
+        "description": "Bearer token clients must send to access this machine's Remote Bridge Server (always required, including on loopback binds).",
         "default": ""
       },
       {
@@ -127,7 +135,7 @@
         "type": "boolean",
         "title": "Fall Back to SSH",
         "description": "When a paired remote host's Bridge Server is unreachable, try passwordless SSH (ControlMaster) automatically.",
-        "default": true
+        "default": false
       },
       {
         "key": "remote.sshUser",

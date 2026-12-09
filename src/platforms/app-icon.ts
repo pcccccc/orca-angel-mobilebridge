@@ -2,10 +2,10 @@
 // Android mipmap/drawable ic_launcher) and encodes a crisp 96x96 PNG data URI cached per root.
 import { randomBytes } from 'node:crypto'
 import { readdir, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { extname, join, relative } from 'node:path'
 import { exec } from '../exec'
 import type { Platform } from '../types'
+import { workDir } from './runner'
 
 const SKIP_DIRS = new Set([
   '.git',
@@ -195,7 +195,7 @@ async function findAndroidIconFile(root: string): Promise<string | null> {
 
 async function encodeIconDataUri(filePath: string): Promise<string | null> {
   if (process.platform === 'darwin') {
-    const outPath = join(tmpdir(), `orca-angel-mobilebridge-icon-${process.pid}-${randomBytes(4).toString('hex')}.png`)
+    const outPath = join(await workDir(), `icon-${process.pid}-${randomBytes(4).toString('hex')}.png`)
     try {
       await exec('/usr/bin/sips', ['-Z', '96', '-s', 'format', 'png', filePath, '--out', outPath], { timeoutMs: 4000 })
       const bytes = await readFile(outPath)

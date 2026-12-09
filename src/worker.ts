@@ -2,12 +2,11 @@
 // keeps each workspace's run config, drives the status bar item, optionally serves the Remote
 // Bridge Server on this host, and orchestrates builds + live Orca Emulator previews.
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
-import { homedir, networkInterfaces } from 'node:os'
+import { chmod, mkdir, readdir, readFile, realpath, rename, rm, utimes, writeFile } from 'node:fs/promises'
+import { networkInterfaces } from 'node:os'
 import { basename, join } from 'node:path'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
-import { CLI_SCRIPT, parseRequest, type CliRequest } from './cli'
+import { CLI_SCRIPT, installCliSymlink, parseRequest, removeCliSymlink, type CliRequest } from './cli'
 import { exec, shellQuote } from './exec'
 import { catalogFor, normalizeLocale, t as tr, type SupportedLocale } from './i18n'
 import {
@@ -193,7 +192,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         ? false
         : envSshFallback === '1' || envSshFallback === 'true'
           ? true
-          : s['remote.sshFallback'] !== false
+          : s['remote.sshFallback'] === true
     const sshUser =
       process.env.ANGEL_MOBILEBRIDGE_SSH_USER ??
       (typeof s['remote.sshUser'] === 'string' ? s['remote.sshUser'].trim() : '')
@@ -250,17 +249,20 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   const remoteManager = new RemoteManager(readRemoteSettings)
   let localPreviewHandle: BridgeServerHandle | null = null
+  let localPreviewToken = ''
   let localPreviewStarting: Promise<BridgeServerHandle> | null = null
   async function ensureLocalPreviewBackend(): Promise<RemoteBackend> {
     if (!localPreviewHandle) {
       if (!localPreviewStarting) {
+        const token = randomBytes(24).toString('base64url')
         localPreviewStarting = startBridgeServer({
           bind: '127.0.0.1',
           port: 0,
-          token: '',
+          token,
           log: (msg) => orca.log(msg)
         })
           .then((h) => {
+            localPreviewToken = token
             localPreviewHandle = h
             return h
           })
@@ -270,7 +272,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
       await localPreviewStarting
     }
-    return new BridgeClient(`http://127.0.0.1:${localPreviewHandle!.port}`, '', 'Local Mac')
+    return new BridgeClient(`http://127.0.0.1:${localPreviewHandle!.port}`, localPreviewToken, 'Local Mac')
   }
 
   let lastPreview: { workspace: WorkspaceInfo; dest: Destination } | null = null
@@ -354,7 +356,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       ? showToken
         ? cfg.token
         : `${cfg.token.slice(0, 6)}…${cfg.token.slice(-4)}`
-      : '(none — loopback only)'
+      : '(missing)'
     return `Remote Bridge Server listening on ${bridgeHandle.address}\nToken: ${tokenPreview}`
   }
 
@@ -1737,6 +1739,33 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   registerCommand('mobilebridge.bridge.status', () => bridgeStatusText(false))
 
+  registerCommand('mobilebridge.cli.install', async () => {
+    try {
+      const dir = await workDir()
+      const cli = join(dir, 'mobilebridge')
+      const msg = await installCliSymlink(cli, dir)
+      await notify(msg, 'Angel MobileBridge')
+      return msg
+    } catch (e) {
+      const msg = (e as Error).message
+      await notify(msg, 'Angel MobileBridge')
+      return msg
+    }
+  })
+
+  registerCommand('mobilebridge.cli.remove', async () => {
+    try {
+      const dir = await workDir()
+      const msg = await removeCliSymlink(dir)
+      await notify(msg, 'Angel MobileBridge')
+      return msg
+    } catch (e) {
+      const msg = (e as Error).message
+      await notify(msg, 'Angel MobileBridge')
+      return msg
+    }
+  })
+
   // ── Events & panel handlers ─────────────────────────────────────────────────────────────────
 
   orca.events.on('workspace.changed', ({ context }) => focus(context))
@@ -2317,25 +2346,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       'utf8'
     )
     await chmod(cli, 0o755)
-    // Best-effort symlink into ~/.local/bin so `mobilebridge` works in standard user terminals
-    // without touching any existing non-symlink binary or mutating anything during tests.
-    if (!process.env.ANGEL_MOBILEBRIDGE_WORKDIR && !process.env.ANGEL_MOBILEBRIDGE_DISABLE_SYMLINK) {
-      const localBin = join(homedir(), '.local', 'bin')
-      if (existsSync(localBin)) {
-        const linkPath = join(localBin, 'mobilebridge')
-        try {
-          const st = await lstat(linkPath).catch(() => null)
-          if (!st) {
-            await symlink(cli, linkPath)
-          } else if (st.isSymbolicLink()) {
-            await rm(linkPath, { force: true })
-            await symlink(cli, linkPath)
-          }
-        } catch {
-          // Ignore permission errors in ~/.local/bin; full TMPDIR path always works.
-        }
-      }
-    }
     const alive = join(dir, '.alive')
     if (!active) return
     let busy = false
