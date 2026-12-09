@@ -342,8 +342,11 @@ export function parseBridgeEnableOutput(raw: string): { token?: string; address?
   }
 }
 
-const REMOTE_BRIDGE_ENABLE_CMD =
-  'sh -c \'for c in "$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)orca-angel-mobilebridge/mobilebridge" "${TMPDIR:-/tmp}/orca-angel-mobilebridge/mobilebridge" "$HOME/.local/bin/mobilebridge"; do [ -x "$c" ] && { "$c" bridge enable; echo MB_SETUP_DONE; exit 0; }; done; echo MB_NO_CLI; echo MB_SETUP_DONE\''
+export const REMOTE_BRIDGE_ENABLE_CMD =
+  'sh -c \'C="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)orca-angel-mobilebridge/mobilebridge"; [ -x "$C" ] || C="${TMPDIR:-/tmp}/orca-angel-mobilebridge/mobilebridge"; [ -x "$C" ] || C="$HOME/.local/bin/mobilebridge"; if [ -x "$C" ]; then "$C" bridge enable; else printf "\\n__MB_%s__\\n" NOCLI; fi; printf "\\n__MB_%s__\\n" DONE\''
+
+export const SENTINEL_DONE_RE = /(?:^|\n)__MB_DONE__(?:\n|$)/
+export const SENTINEL_NOCLI_RE = /(?:^|\n)__MB_NOCLI__(?:\n|$)/
 
 /** Opt-in guided setup over Orca's native pairing: verifies Angel MobileBridge is installed & running
  *  on `env`, enables its Remote Bridge Server via an ephemeral terminal, and returns the Bridge token. */
@@ -395,8 +398,9 @@ export async function setupRemoteBridgeOverOrca(env: RemoteEnvironment): Promise
   let terminalId: string | undefined
   try {
     ;({ terminalId } = await createRemoteTerminal(env.id, wt.id, 'MobileBridge Setup', REMOTE_BRIDGE_ENABLE_CMD))
-    const deadline = Date.now() + 18_000
+    const deadline = Date.now() + 20_000
     let lastText = ''
+    let exitedSeen = false
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 500))
       const read = await readRemoteTerminal(env.id, terminalId).catch(() => null)
@@ -406,19 +410,41 @@ export async function setupRemoteBridgeOverOrca(env: RemoteEnvironment): Promise
       if (parsed.token) {
         return { ok: true, ...parsed }
       }
-      if (clean.includes('MB_NO_CLI')) {
+      if (SENTINEL_NOCLI_RE.test(clean)) {
         return {
           ok: false,
           code: 'disabled',
           message: `Angel MobileBridge worker is not ready on ${env.name}.`
         }
       }
-      if (clean.includes('MB_SETUP_DONE') || read?.status === 'exited') {
+      if (SENTINEL_DONE_RE.test(clean)) {
         return {
           ok: false,
           code: 'token_missing',
-          message: clean.trim().split('\n').filter(Boolean).slice(-3).join(' · ') || 'Bridge token was not printed.'
+          message:
+            clean
+              .split('\n')
+              .map((l) => l.trim())
+              .filter((l) => l && l !== '__MB_DONE__')
+              .slice(-3)
+              .join(' · ') || 'Bridge token was not printed.'
         }
+      }
+      if (read?.status === 'exited') {
+        if (exitedSeen) {
+          return {
+            ok: false,
+            code: 'token_missing',
+            message:
+              clean
+                .split('\n')
+                .map((l) => l.trim())
+                .filter(Boolean)
+                .slice(-3)
+                .join(' · ') || 'Bridge token was not printed.'
+          }
+        }
+        exitedSeen = true
       }
     }
     return { ok: false, code: 'timeout', message: `Timed out waiting for Bridge Server on ${env.name}.` }

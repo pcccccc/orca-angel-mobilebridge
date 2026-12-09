@@ -1,5 +1,14 @@
 import { assert, test } from 'orca/testing'
-import { parseEnvironmentHost, parseOrcaEmulatorDevices, parseOrcaErrorOutput, worktreeSelector } from './orca-cli'
+import {
+  REMOTE_BRIDGE_ENABLE_CMD,
+  SENTINEL_DONE_RE,
+  SENTINEL_NOCLI_RE,
+  parseBridgeEnableOutput,
+  parseEnvironmentHost,
+  parseOrcaEmulatorDevices,
+  parseOrcaErrorOutput,
+  worktreeSelector
+} from './orca-cli'
 
 test('parseEnvironmentHost prefers preferredEndpointId and extracts hostname', () => {
   assert.equal(
@@ -107,4 +116,16 @@ test('parseOrcaErrorOutput extracts human-readable nextSteps instead of _meta.ru
   })
   assert.equal(parseOrcaErrorOutput(payload), 'No Orca workspace matched the worktree selector "foo".')
   assert.equal(parseOrcaErrorOutput('not json'), undefined)
+})
+
+test('REMOTE_BRIDGE_ENABLE_CMD never triggers sentinel regexes on PTY command echo', () => {
+  assert.equal(SENTINEL_DONE_RE.test(REMOTE_BRIDGE_ENABLE_CMD), false)
+  assert.equal(SENTINEL_NOCLI_RE.test(REMOTE_BRIDGE_ENABLE_CMD), false)
+  assert.equal(SENTINEL_DONE_RE.test(`$ ${REMOTE_BRIDGE_ENABLE_CMD}\n__MB_DONE__\n`), true)
+  assert.equal(SENTINEL_NOCLI_RE.test(`$ ${REMOTE_BRIDGE_ENABLE_CMD}\n__MB_NOCLI__\n__MB_DONE__\n`), true)
+  const parsed = parseBridgeEnableOutput(
+    `n" NOCLI; fi; printf "\\n__MB_%s__\\n" DONE'\nRemote Bridge Server listening on http://0.0.0.0:47821\nToken: demo_Tok_AbCdEf123456\n\n__MB_DONE__\n`
+  )
+  assert.equal(parsed.token, 'demo_Tok_AbCdEf123456')
+  assert.equal(parsed.port, 47821)
 })
