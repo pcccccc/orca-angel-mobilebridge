@@ -6,23 +6,21 @@
 <title>Angel MobileBridge</title>
 <style>
   /*
-   * Craft discipline inspired by topinspo.design/vocabulary:
-   * - Generous 20px card inner padding, zero nested card-in-card slop
-   * - Exact concentric radii: 12px list - 4px pad = 8px row; 10px seg - 3px pad = 7px thumb
-   * - 0.5px hairline borders, whitespace inside groups, single hairline between groups
-   * - Two-column key-value metadata (muted left label, flush right value, no colons)
-   * - 6px semantic status dots + soft halo instead of loud bordered status pills
-   * - 30x30 uniform icon tiles, single accent CTA, restrained destructive tint on hover
+   * De-duplicated IA & craft tokens:
+   * - Strict 3-tier radii: 14px top cards/frames, 12px popovers/bars, 8px controls/rows (14 - 6 = 8 concentric)
+   * - Single primary CTA per viewport; quiet 28px context topbar + dedicated Remote Bridge subview
+   * - 0.5px hairlines, 6px semantic status dots, WCAG AA contrast (>= 4.5:1)
    */
   :root {
     color-scheme: dark;
     --bg: var(--orca-bg, #161618);
     --surface: #1d1d20;
+    --surface-popover: #26262b;
     --surface-subtle: rgba(255, 255, 255, 0.032);
-    --surface-hover: rgba(255, 255, 255, 0.055);
-    --surface-active: rgba(255, 255, 255, 0.09);
-    --seg-track: rgba(255, 255, 255, 0.045);
-    --seg-thumb: #2b2b30;
+    --surface-hover: rgba(255, 255, 255, 0.06);
+    --surface-active: rgba(255, 255, 255, 0.095);
+    --seg-track: rgba(255, 255, 255, 0.048);
+    --seg-thumb: #2c2c31;
     --line: rgba(255, 255, 255, 0.085);
     --line-strong: rgba(255, 255, 255, 0.14);
     --divider: rgba(255, 255, 255, 0.068);
@@ -30,12 +28,13 @@
     --ink-2: #a0a0ab;
     --ink-3: #868692;
     --code-bg: rgba(255, 255, 255, 0.055);
+    --inset-bg: rgba(0, 0, 0, 0.24);
     --accent: #0a84ff;
     --accent-hover: #2492ff;
     --ok: #30d158;
     --ok-halo: rgba(48, 209, 88, 0.18);
     --warn: #ff9f0a;
-    --warn-tint: rgba(255, 159, 10, 0.08);
+    --warn-tint: rgba(255, 159, 10, 0.09);
     --warn-line: rgba(255, 159, 10, 0.24);
     --danger: #ff6961;
     --danger-tint: rgba(255, 69, 58, 0.09);
@@ -47,9 +46,10 @@
     color-scheme: light;
     --bg: var(--orca-bg, #f6f6f8);
     --surface: #ffffff;
-    --surface-subtle: rgba(0, 0, 0, 0.024);
-    --surface-hover: rgba(0, 0, 0, 0.045);
-    --surface-active: rgba(0, 0, 0, 0.075);
+    --surface-popover: #ffffff;
+    --surface-subtle: rgba(0, 0, 0, 0.026);
+    --surface-hover: rgba(0, 0, 0, 0.048);
+    --surface-active: rgba(0, 0, 0, 0.078);
     --seg-track: rgba(0, 0, 0, 0.05);
     --seg-thumb: #ffffff;
     --line: rgba(0, 0, 0, 0.085);
@@ -59,6 +59,7 @@
     --ink-2: #5c5c66;
     --ink-3: #6e6e78;
     --code-bg: rgba(0, 0, 0, 0.045);
+    --inset-bg: #f4f4f6;
     --accent: #007aff;
     --accent-hover: #006be0;
     --ok: #248a3d;
@@ -79,6 +80,7 @@
   html.light ::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, 0.16); }
   html.light ::-webkit-scrollbar-thumb:hover { background: rgba(0, 0, 0, 0.28); }
   ::-webkit-scrollbar-corner { background: transparent; }
+
   html, body {
     margin: 0; padding: 0; min-height: 100%; width: 100%;
     background: var(--bg); color: var(--ink);
@@ -88,57 +90,116 @@
     user-select: none; -webkit-user-select: none;
   }
   body {
-    padding: 16px;
+    padding: 12px 14px;
     overflow-y: auto;
     overflow-x: hidden;
   }
 
-  .stack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-  .section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .stack { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .section { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+  .view-anim { animation: viewIn 180ms ease-out both; }
+  @keyframes viewIn {
+    from { opacity: 0.72; transform: translateX(6px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+  @keyframes popIn {
+    from { opacity: 0.9; transform: translateY(-2px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
+  }
+  .is-spinning svg { animation: spin 700ms linear infinite; }
 
-  /* Section eyebrow — restrained uppercase tracking */
+  /* ── 28px Context Topbar ─────────────────────────────────────────────────────────────────── */
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    height: 28px; min-width: 0; margin-bottom: -2px;
+  }
+  .topbar-ctx {
+    display: inline-flex; align-items: center; gap: 5px; min-width: 0; flex: 1;
+    font-size: 11.5px; font-weight: 500; color: var(--ink-3);
+  }
+  .topbar-ctx svg { width: 13px; height: 13px; flex-shrink: 0; opacity: 0.78; }
+  .topbar-ctx-text {
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+  }
+  .topbar-back {
+    height: 26px; padding: 0 7px 0 4px; border-radius: 7px; gap: 4px;
+    font-size: 12px; font-weight: 500; color: var(--ink-2);
+    margin-left: -4px;
+  }
+  .topbar-back:hover { background: var(--surface-hover); color: var(--ink); }
+  .topbar-back svg { width: 14px; height: 14px; }
+  .topbar-title {
+    font-size: 13px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .topbar-bridge {
+    height: 26px; padding: 0 6px 0 8px; border-radius: 7px; gap: 6px;
+    font-size: 11.5px; font-weight: 500; color: var(--ink-2); flex-shrink: 0;
+    margin-right: -6px;
+  }
+  .topbar-bridge:hover { background: var(--surface-hover); color: var(--ink); }
+  .topbar-bridge .bridge-ico { width: 13px; height: 13px; color: var(--ink-3); }
+  .topbar-bridge .bridge-chev { width: 12px; height: 12px; color: var(--ink-3); opacity: 0.75; }
+
+  /* ── Single-line Remote Discovery Bar (42-46px, 12px radius, zero solid blue) ────────────── */
+  .discover-wrap { display: flex; flex-direction: column; gap: 6px; }
+  .discover-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    min-height: 42px; padding: 7px 8px 7px 12px; border-radius: 12px;
+    background: var(--surface);
+    box-shadow: inset 0 0 0 0.5px var(--line), inset 0 0.5px 0 rgba(255, 255, 255, 0.05);
+  }
+  html.light .discover-bar {
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), inset 0 0 0 0.5px var(--line);
+  }
+  .discover-left {
+    display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1;
+  }
+  .discover-text {
+    font-size: 12px; font-weight: 500; color: var(--ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+  }
+  .discover-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .discover-close {
+    width: 24px; height: 24px; padding: 0; border-radius: 6px; color: var(--ink-3);
+  }
+  .discover-close:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
+  .discover-close svg { width: 13px; height: 13px; }
+
+  /* ── Section Eyebrow ─────────────────────────────────────────────────────────────────────── */
   .eyebrow-row {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 0 2px;
+    display: flex; align-items: center; justify-content: space-between; padding: 0 2px;
   }
   .eyebrow {
-    font-size: 11px; font-weight: 500; letter-spacing: 0.08em;
-    text-transform: uppercase; color: var(--ink-3);
-    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11px; font-weight: 500; color: var(--ink-3);
+    display: inline-flex; align-items: center; gap: 5px;
   }
-  .eyebrow-count {
-    font-variant-numeric: tabular-nums;
-    color: var(--ink-3); opacity: 0.78;
-  }
+  .eyebrow-count { font-variant-numeric: tabular-nums; opacity: 0.78; }
 
-  /* Single flat card — 20px padding, 16px outer radius, crisp 0.5px hairline, NO nested cards */
+  /* ── Top-level Cards (14px radius, 16px padding, crisp 0.5px hairline) ───────────────────── */
   .card {
     background: var(--surface);
-    border-radius: 16px;
-    padding: 20px;
+    border-radius: 14px;
+    padding: 16px;
     box-shadow: inset 0 0 0 0.5px var(--line), inset 0 0.5px 0 rgba(255, 255, 255, 0.06);
     display: flex; flex-direction: column;
     min-width: 0; max-width: 100%;
   }
   html.light .card,
-  html.light .disclosure,
   html.light .list-frame {
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), inset 0 0 0 0.5px var(--line);
   }
-  .card.is-launch {
-    position: relative; z-index: 20;
-  }
-  .card.is-danger {
-    box-shadow: inset 0 0 0 0.5px var(--danger-line);
-  }
+  .card.is-launch { position: relative; z-index: 20; }
+  .card.is-danger { box-shadow: inset 0 0 0 0.5px var(--danger-line); }
 
-  /* Card header: 30x30 uniform icon tile + title + quiet 6px status dot */
-  .card-head {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  }
-  .identity {
-    display: flex; align-items: center; gap: 11px; min-width: 0; flex: 1;
-  }
+  /* ── Card Header ─────────────────────────────────────────────────────────────────────────── */
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .identity { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
   .icon-tile {
     width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0;
     background: var(--surface-subtle);
@@ -147,103 +208,86 @@
     color: var(--ink-2);
   }
   .icon-tile svg { width: 15px; height: 15px; }
-  /* Real App Icon avatar — Apple rounded squircle feel with crisp 0.5px inner rim */
+  .icon-tile.sm { width: 28px; height: 28px; border-radius: 7px; }
+  .icon-tile.sm svg { width: 14px; height: 14px; }
+
   .app-icon {
-    position: relative; width: 34px; height: 34px; border-radius: 9px; flex-shrink: 0;
+    position: relative; width: 32px; height: 32px; border-radius: 8px; flex-shrink: 0;
     overflow: hidden; background: var(--surface-subtle);
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24);
   }
+  .app-icon.sm { width: 28px; height: 28px; border-radius: 7px; }
   html.light .app-icon { box-shadow: 0 2px 5px rgba(0, 0, 0, 0.10); }
-  .app-icon img {
-    display: block; width: 100%; height: 100%; object-fit: cover;
-  }
+  .app-icon img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .app-icon::after {
     content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
     box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.18);
   }
   html.light .app-icon::after { box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.10); }
-  .title-line {
-    display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1;
-  }
+
+  .title-line { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
   .card-title {
-    margin: 0; font-size: 14.5px; font-weight: 600; line-height: 20px;
+    margin: 0; font-size: 14px; font-weight: 600; line-height: 20px;
     letter-spacing: -0.015em; color: var(--ink);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
+
+  /* ── Target & Config Popovers (12px radius) ──────────────────────────────────────────────── */
   .target-wrap {
     position: relative; display: inline-flex; align-items: center;
-    min-width: 0; max-width: 100%; margin: 0 0 0 -6px;
+    min-width: 0; max-width: 100%; margin-left: -6px;
   }
   .target-btn {
     min-width: 0; max-width: 100%; height: 24px; padding: 0 5px 0 6px;
     border-radius: 7px; gap: 3px;
-    font-size: 14.5px; font-weight: 600; line-height: 1;
+    font-size: 14px; font-weight: 600; line-height: 1;
     letter-spacing: -0.015em; color: var(--ink);
   }
   .target-btn:hover { background: var(--surface-hover); }
   .target-btn.open { background: var(--surface-active); }
-  .target-btn-label {
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
-  }
-  .target-btn svg { width: 13px; height: 13px; color: var(--ink-3); flex-shrink: 0; transform: translateY(0.5px); transition: transform 160ms ease; }
-  .target-btn.open svg { transform: translateY(0.5px) rotate(180deg); }
-  @keyframes popIn {
-    from { opacity: 0.92; transform: translateY(-2px) scale(0.985); }
-    to { opacity: 1; transform: translateY(0) scale(1); }
-  }
-  @keyframes spin {
-    to { transform: rotate(360deg); }
-  }
-  .is-spinning svg { animation: spin 700ms linear infinite; }
+  .target-btn-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .target-btn svg { width: 13px; height: 13px; color: var(--ink-3); flex-shrink: 0; transition: transform 150ms ease; }
+  .target-btn.open svg { transform: rotate(180deg); }
+
   .target-menu {
-    position: absolute; top: calc(100% + 6px); left: 0; z-index: 45;
-    width: 248px; max-width: calc(100vw - 64px);
+    position: absolute; top: calc(100% + 6px); left: 0; z-index: 48;
+    width: 248px; max-width: calc(100vw - 48px);
     padding: 5px; border-radius: 12px;
-    background: #26262b;
-    box-shadow: inset 0 0 0 0.5px var(--line-strong), 0 14px 36px rgba(0, 0, 0, 0.58);
+    background: var(--surface-popover);
+    box-shadow: inset 0 0 0 0.5px var(--line-strong), 0 14px 36px rgba(0, 0, 0, 0.56);
     display: flex; flex-direction: column; gap: 2px;
     transform-origin: top left;
-    animation: popIn 100ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    animation: popIn 110ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   }
   html.light .target-menu {
-    background: var(--surface);
     box-shadow: inset 0 0 0 0.5px var(--line-strong), 0 10px 28px rgba(0, 0, 0, 0.14);
   }
   .target-menu-head {
     display: flex; align-items: center; justify-content: space-between;
     padding: 3px 4px 3px 8px;
   }
-  .target-menu-title {
-    font-size: 10.5px; font-weight: 500; letter-spacing: 0.06em;
-    text-transform: uppercase; color: var(--ink-3);
-  }
-  .target-menu-refresh {
-    width: 22px; height: 22px; border-radius: 5px; color: var(--ink-3);
-  }
+  .target-menu-title { font-size: 10.5px; font-weight: 500; color: var(--ink-3); }
+  .target-menu-refresh { width: 22px; height: 22px; border-radius: 6px; color: var(--ink-3); }
   .target-menu-refresh:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
   .target-menu-refresh svg { width: 12px; height: 12px; }
   .target-menu-list {
     display: flex; flex-direction: column; gap: 1px;
-    max-height: 260px; overflow-y: auto;
+    max-height: 240px; overflow-y: auto;
   }
   .target-opt {
-    width: 100%; padding: 6px 8px; border-radius: 7px;
+    width: 100%; padding: 6px 8px; border-radius: 8px;
     justify-content: space-between; gap: 10px; text-align: left;
   }
   .target-opt:hover:not(:disabled) { background: var(--surface-hover); }
   .target-opt.selected { background: var(--surface-subtle); }
-  .target-opt-left {
-    display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1;
-  }
+  .target-opt-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
   .target-opt-ico {
     width: 24px; height: 24px; border-radius: 6px; flex-shrink: 0;
     background: var(--surface-subtle); box-shadow: inset 0 0 0 0.5px var(--line);
     display: flex; align-items: center; justify-content: center; color: var(--ink-2);
   }
   .target-opt-ico svg { width: 13px; height: 13px; }
-  .target-opt-text {
-    display: flex; flex-direction: column; min-width: 0; gap: 1px;
-  }
+  .target-opt-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
   .target-opt-name {
     font-size: 12.5px; font-weight: 500; line-height: 1.25; color: var(--ink);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -257,98 +301,62 @@
     display: inline-flex; align-items: center; justify-content: center;
   }
   .target-opt-check svg { width: 13px; height: 13px; }
-  .target-menu-sep {
-    height: 1px; background: var(--divider); margin: 2px 6px;
-    transform: scaleY(0.5);
-  }
+  .target-menu-sep { height: 1px; background: var(--divider); margin: 3px 6px; transform: scaleY(0.5); }
   .target-menu-foot {
-    width: 100%; height: 28px; padding: 0 8px; border-radius: 7px;
+    width: 100%; height: 28px; padding: 0 8px; border-radius: 8px;
     justify-content: flex-start; font-size: 11.5px; font-weight: 500; color: var(--ink-2);
   }
   .target-menu-foot:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
-  .target-menu-empty {
-    padding: 10px 8px; font-size: 12px; color: var(--ink-3);
-  }
+  .target-menu-empty { padding: 10px 8px; font-size: 12px; color: var(--ink-3); }
+
   .platform-tag {
     display: inline-flex; align-items: center; height: 20px;
-    font-size: 11.5px; font-weight: 500; line-height: 1;
-    color: var(--ink-3); flex-shrink: 0;
-    transform: none;
+    font-size: 11px; font-weight: 500; line-height: 1; color: var(--ink-3); flex-shrink: 0;
   }
-  .config-wrap {
-    position: relative; display: inline-flex; align-items: center; flex-shrink: 0;
-    margin-top: 0;
-  }
+  .config-wrap { position: relative; display: inline-flex; align-items: center; flex-shrink: 0; }
   .config-chip {
     display: inline-flex; align-items: center; justify-content: center; gap: 3px;
     height: 20px; padding: 0 5px 0 7px; border-radius: 6px; flex-shrink: 0;
     font-family: var(--sans); font-size: 11px; font-weight: 500; line-height: 1;
-    letter-spacing: -0.005em;
     color: var(--ink-2); background: var(--code-bg);
     box-shadow: inset 0 0 0 0.5px var(--line);
   }
-  .config-chip:hover:not(:disabled) {
-    background: var(--surface-hover); color: var(--ink);
-    box-shadow: inset 0 0 0 0.5px var(--line-strong);
-  }
-  .config-chip.open {
-    background: var(--surface-active); color: var(--ink);
-    box-shadow: inset 0 0 0 0.5px var(--line-strong);
-  }
-  .config-chip.is-release {
-    color: var(--warn); background: var(--warn-tint);
-    box-shadow: inset 0 0 0 0.5px var(--warn-line);
-  }
+  .config-chip:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); box-shadow: inset 0 0 0 0.5px var(--line-strong); }
+  .config-chip.open { background: var(--surface-active); color: var(--ink); box-shadow: inset 0 0 0 0.5px var(--line-strong); }
+  .config-chip.is-release { color: var(--warn); background: var(--warn-tint); box-shadow: inset 0 0 0 0.5px var(--warn-line); }
   .config-chip.is-release:hover:not(:disabled),
-  .config-chip.is-release.open {
-    background: rgba(255, 159, 10, 0.14);
-  }
-  .config-chip svg {
-    width: 10px; height: 10px; color: currentColor; opacity: 0.65;
-    flex-shrink: 0; transition: transform 150ms ease, opacity 150ms ease;
-  }
+  .config-chip.is-release.open { background: rgba(255, 159, 10, 0.14); }
+  .config-chip svg { width: 10px; height: 10px; opacity: 0.65; flex-shrink: 0; transition: transform 150ms ease; }
   .config-chip.open svg { transform: rotate(180deg); opacity: 0.95; }
+
   .config-menu {
-    position: absolute; top: calc(100% + 6px); left: 0; z-index: 40;
-    min-width: 128px; padding: 4px; border-radius: 10px;
-    background: #26262b;
+    position: absolute; top: calc(100% + 6px); left: 0; z-index: 48;
+    min-width: 128px; padding: 4px; border-radius: 12px;
+    background: var(--surface-popover);
     box-shadow: inset 0 0 0 0.5px var(--line-strong), 0 12px 32px rgba(0, 0, 0, 0.56);
     display: flex; flex-direction: column; gap: 1px;
     transform-origin: top left;
-    animation: popIn 100ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    animation: popIn 110ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   }
-  html.light .config-menu {
-    background: var(--surface);
-    box-shadow: inset 0 0 0 0.5px var(--line-strong), 0 8px 24px rgba(0, 0, 0, 0.14);
-  }
+  html.light .config-menu { box-shadow: inset 0 0 0 0.5px var(--line-strong), 0 8px 24px rgba(0, 0, 0, 0.14); }
   .config-opt {
-    width: 100%; height: 28px; padding: 0 8px; border-radius: 6px;
-    justify-content: space-between; gap: 10px;
-    font-size: 12px; font-weight: 500; color: var(--ink-2);
+    width: 100%; height: 28px; padding: 0 8px; border-radius: 8px;
+    justify-content: space-between; gap: 10px; font-size: 12px; font-weight: 500; color: var(--ink-2);
   }
   .config-opt:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
   .config-opt.selected { background: var(--surface-subtle); color: var(--ink); }
-  .config-opt-label {
-    display: inline-flex; align-items: center; gap: 6px; min-width: 0;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .config-opt-dot {
-    width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0;
-    background: var(--ink-3);
-  }
+  .config-opt-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .config-opt-dot { width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0; background: var(--ink-3); }
   .config-opt-dot.is-release { background: var(--warn); }
   .config-opt svg { width: 12px; height: 12px; color: var(--accent); flex-shrink: 0; }
 
-  /* Quiet 6px semantic status dot + soft halo + neutral text */
+  /* ── Status Dot ──────────────────────────────────────────────────────────────────────────── */
   .status {
     display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
-    font-size: 12px; font-weight: 500; line-height: 20px; color: var(--ink-2);
+    font-size: 11.5px; font-weight: 500; line-height: 20px; color: var(--ink-2);
     font-variant-numeric: tabular-nums;
   }
-  .status-dot {
-    width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
-    background: var(--ink-3);
-  }
+  .status-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: var(--ink-3); }
   .status-dot.running { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-halo); }
   .status-dot.active { background: var(--accent); box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.18); animation: pulse 1.6s ease-in-out infinite; }
   .status-dot.danger { background: var(--danger); box-shadow: 0 0 0 3px var(--danger-tint); }
@@ -356,44 +364,13 @@
   .status-sep { color: var(--ink-3); opacity: 0.5; }
   .status-time { color: var(--ink-3); font-weight: 400; }
 
-  @keyframes pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.45; }
-  }
-
-  /* Two-column Key-Value metadata — flush left muted label, flush right value, NO colons, NO box */
-  .kv-list {
-    display: flex; flex-direction: column; gap: 7px;
-    margin-top: 14px;
-  }
-  .kv-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    min-height: 22px;
-  }
-  .kv-key {
-    font-size: 12px; line-height: 1; color: var(--ink-3); flex-shrink: 0;
-  }
-  .kv-val {
-    font-size: 12.5px; font-weight: 500; line-height: 1.25; color: var(--ink);
-    text-align: right; min-width: 0;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    font-variant-numeric: tabular-nums;
-  }
-  .kv-val.mono {
-    display: inline-block; height: 22px; line-height: 22px;
-    font-family: var(--mono); font-size: 11px; font-weight: 400; color: var(--ink-2);
-    background: var(--code-bg);
-    box-shadow: inset 0 0 0 0.5px var(--line);
-    padding: 0 7px; border-radius: 6px;
-  }
-
-  /* Single faint hairline divider separating logical sections */
+  /* ── Hairline Divider ────────────────────────────────────────────────────────────────────── */
   .hairline {
-    height: 1px; background: var(--divider); margin: 14px 0;
+    height: 1px; background: var(--divider); margin: 12px 0;
     transform: scaleY(0.5); transform-origin: center;
   }
 
-  /* Controls & Buttons — unified 8px radius, crisp hierarchy */
+  /* ── Buttons (8px radius) ────────────────────────────────────────────────────────────────── */
   button {
     appearance: none; border: none; background: transparent; color: var(--ink);
     font: inherit; cursor: pointer;
@@ -407,80 +384,40 @@
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   button svg { width: 14px; height: 14px; flex-shrink: 0; }
 
-  .actions-row {
-    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  }
-  .actions-end { margin-left: auto; }
-  @media (max-width: 400px) {
-    .card { padding: 16px; border-radius: 14px; }
-    .disclosure { border-radius: 14px; }
-    .disclosure-head { padding: 14px 16px; }
-    .disclosure-body { padding: 14px 16px 16px; }
-    .list-frame { border-radius: 14px; padding: 5px; }
-    .list-row { border-radius: 9px; padding: 8px 11px; }
-    .notice { border-radius: 14px; padding: 14px 16px; }
-    .actions-row { gap: 6px; }
-  }
-
-  .btn {
-    height: 32px; padding: 0 12px; border-radius: 8px;
-    font-size: 12px; font-weight: 500; line-height: 1;
-  }
+  .actions-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .btn { height: 32px; padding: 0 12px; border-radius: 8px; font-size: 12px; font-weight: 500; line-height: 1; }
+  .btn-xs { height: 26px; padding: 0 10px; border-radius: 8px; font-size: 11.5px; font-weight: 500; line-height: 1; }
   .btn-primary {
     background: linear-gradient(180deg, #1b8eff 0%, #0077ed 100%);
     color: #ffffff;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.30), inset 0 0.5px 0 rgba(255, 255, 255, 0.28);
   }
-  .btn-primary:hover:not(:disabled) {
-    background: linear-gradient(180deg, #2d98ff 0%, #0a84ff 100%);
-  }
+  .btn-primary:hover:not(:disabled) { background: linear-gradient(180deg, #2d98ff 0%, #0a84ff 100%); }
   html.light .btn-primary {
     background: linear-gradient(180deg, #1484ff 0%, #0070ec 100%);
     box-shadow: 0 1px 2px rgba(0, 122, 255, 0.24), inset 0 0.5px 0 rgba(255, 255, 255, 0.28);
   }
-
   .btn-secondary {
     background: var(--surface-subtle); color: var(--ink);
     box-shadow: inset 0 0 0 0.5px var(--line-strong);
   }
   .btn-secondary:hover:not(:disabled) { background: var(--surface-hover); }
-  html.light .section > div > .btn-secondary {
-    background: var(--surface);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), inset 0 0 0 0.5px var(--line-strong);
-  }
-  html.light .section > div > .btn-secondary:hover:not(:disabled) {
-    background: var(--surface-hover);
-  }
-
-  .btn-ghost {
-    color: var(--ink-2); padding: 0 9px;
-  }
+  .btn-ghost { color: var(--ink-2); padding: 0 8px; }
   .btn-ghost:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
-
-  .btn-danger-quiet {
-    color: var(--danger); padding: 0 10px;
-  }
-  .btn-danger-quiet.actions-end { margin-right: -10px; }
-  .btn-ghost.actions-end { margin-right: -9px; }
-  .btn-danger-quiet:hover:not(:disabled) {
-    background: var(--danger-tint);
-    box-shadow: inset 0 0 0 0.5px var(--danger-line);
-  }
 
   .icon-btn {
     width: 32px; height: 32px; padding: 0; border-radius: 8px; color: var(--ink-2);
     background: var(--surface-subtle);
-    box-shadow: inset 0 0 0 0.5px var(--line);
+    box-shadow: inset 0 0 0 0.5px var(--line-strong);
   }
   .icon-btn:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
-  .icon-btn.primary { background: var(--accent); color: #fff; box-shadow: inset 0 0.5px 0 rgba(255,255,255,0.22); }
-  .icon-btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
   .icon-btn.danger { color: var(--danger); }
   .icon-btn.danger:hover:not(:disabled) { background: var(--danger-tint); box-shadow: inset 0 0 0 0.5px var(--danger-line); }
-  .icon-btn.ghost { background: transparent; box-shadow: none; width: 28px; height: 28px; }
-  .icon-btn.ghost:hover:not(:disabled) { background: var(--surface-hover); }
+  .icon-btn.ghost { background: transparent; box-shadow: none; width: 26px; height: 26px; border-radius: 7px; }
+  .icon-btn.ghost:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
+  .icon-btn.ghost.danger:hover:not(:disabled) { background: var(--danger-tint); color: var(--danger); }
+  .icon-btn.ghost svg { width: 13.5px; height: 13.5px; }
 
-  /* Subtle right-aligned shortcut keycap */
   .kbd {
     display: inline-flex; align-items: center; justify-content: center;
     height: 18px; padding: 0 5px; border-radius: 4px;
@@ -488,99 +425,175 @@
     background: rgba(255, 255, 255, 0.16); color: rgba(255, 255, 255, 0.92);
     margin-left: 2px;
   }
-  .btn-secondary .kbd {
-    background: var(--code-bg); color: var(--ink-2);
-  }
-
-  /* Optical centering for play triangle */
+  .btn-secondary .kbd { background: var(--code-bg); color: var(--ink-2); }
   .icon-play { transform: translateX(0.75px); }
+  .link-btn { color: var(--accent); font-size: 12px; font-weight: 500; padding: 0 6px; height: 26px; border-radius: 6px; }
+  .link-btn:hover { background: rgba(10, 132, 255, 0.10); }
 
-  /* Launch Controls Row inside active project card */
+  /* ── Launch Controls & Full-Width Anchored Device Popover ────────────────────────────────── */
   .launch-controls {
-    display: flex; align-items: center; gap: 8px; margin-top: 14px;
+    position: relative;
+    display: flex; align-items: center; gap: 8px; margin-top: 12px;
   }
   .dest-chip {
-    flex: 1; min-width: 0; height: 34px; padding: 0 11px 0 12px; border-radius: 8px;
+    flex: 1; min-width: 0; height: 34px; padding: 0 10px 0 11px; border-radius: 8px;
     background: var(--surface-subtle);
     box-shadow: inset 0 0 0 0.5px var(--line-strong);
     justify-content: space-between; gap: 8px;
     font-size: 12.5px; font-weight: 500; color: var(--ink);
   }
   .dest-chip:hover { background: var(--surface-hover); }
-  .dest-chip-left {
-    display: flex; align-items: baseline; gap: 7px; min-width: 0;
-  }
+  .dest-chip.open { background: var(--surface-active); }
+  .dest-chip-left { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
   .dest-chip-name { line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .dest-chip-sub { font-size: 11px; font-weight: 400; line-height: 1.2; color: var(--ink-3); flex-shrink: 0; }
-  .dest-chevron { color: var(--ink-3); transition: transform 160ms ease; }
+  .dest-chevron { color: var(--ink-3); transition: transform 150ms ease; }
   .dest-chip.open .dest-chevron { transform: rotate(180deg); }
-
-  .run-btn { height: 34px; padding: 0 13px; }
+  .run-btn { height: 34px; padding: 0 12px; }
   .run-icon-btn { width: 34px; height: 34px; }
 
-  /* Build Progress */
-  .progress-wrap { display: flex; flex-direction: column; gap: 7px; margin-top: 16px; }
+  .device-popover {
+    position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 44;
+    padding: 6px; border-radius: 12px;
+    background: var(--surface-popover);
+    box-shadow: inset 0 0 0 0.5px var(--line-strong), 0 16px 40px rgba(0, 0, 0, 0.60);
+    display: flex; flex-direction: column; gap: 6px;
+    transform-origin: top center;
+    animation: popIn 110ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  html.light .device-popover {
+    box-shadow: inset 0 0 0 0.5px var(--line-strong), 0 12px 30px rgba(0, 0, 0, 0.16);
+  }
+  .device-pop-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .device-pop-list {
+    display: flex; flex-direction: column; gap: 2px;
+    max-height: 224px; overflow-y: auto;
+  }
+  .device-pop-empty {
+    padding: 12px 8px; font-size: 11.5px; color: var(--ink-3); text-align: center; line-height: 1.45;
+  }
+  .device-pop-foot {
+    width: 100%; height: 30px; padding: 0 8px; border-radius: 8px;
+    justify-content: flex-start; gap: 7px;
+    font-size: 12px; font-weight: 500; color: var(--ink-2);
+  }
+  .device-pop-foot:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
+
+  /* ── Segmented Control (10px track - 2px pad = 8px thumb) ────────────────────────────────── */
+  .seg-track {
+    display: inline-flex; align-items: center; gap: 2px;
+    padding: 2px; border-radius: 10px;
+    background: var(--seg-track);
+    box-shadow: inset 0 0 0 0.5px var(--line);
+  }
+  .seg-btn {
+    height: 24px; padding: 0 9px; border-radius: 8px;
+    font-size: 11.5px; font-weight: 500; line-height: 1; color: var(--ink-2);
+  }
+  .seg-btn:hover { color: var(--ink); }
+  .seg-btn.active {
+    background: var(--seg-thumb); color: var(--ink);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22), inset 0 0 0 0.5px var(--line);
+  }
+  html.light .seg-btn.active { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), inset 0 0 0 0.5px var(--line); }
+  .seg-count { font-size: 10.5px; line-height: 1; color: var(--ink-3); font-variant-numeric: tabular-nums; margin-left: 2px; }
+
+  /* ── Concentric List Frame (14px outer - 6px pad = 8px row) ──────────────────────────────── */
+  .list-frame {
+    background: var(--surface);
+    border-radius: 14px; padding: 6px;
+    box-shadow: inset 0 0 0 0.5px var(--line), inset 0 0.5px 0 rgba(255, 255, 255, 0.06);
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .list-row {
+    width: 100%; justify-content: space-between; align-items: center;
+    padding: 7px 9px; border-radius: 8px; text-align: left;
+  }
+  .list-row:hover { background: var(--surface-hover); }
+  .list-row.selected { background: var(--surface-active); }
+  .list-row.selected .list-row-desc { color: var(--ink-2); }
+  .list-row.is-unavailable .icon-tile,
+  .list-row.is-unavailable .list-row-title { opacity: 0.54; }
+  .list-row.is-unavailable .list-row-desc:not(.is-warn) { opacity: 0.65; }
+  .list-row.is-unavailable .list-row-desc.is-warn { color: var(--warn); opacity: 0.92; }
+  .list-row-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .list-row-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .list-row-title { font-size: 12.5px; font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .list-row-desc { font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .list-row-right { display: flex; align-items: center; gap: 7px; flex-shrink: 0; color: var(--accent); }
+
+  /* ── Compact Active Runs Row (~54px height) ──────────────────────────────────────────────── */
+  .run-item { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; border-radius: 8px; }
+  .run-item:hover { background: var(--surface-subtle); }
+  .run-item-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+  .run-item-main {
+    display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1;
+    text-align: left; padding: 0; justify-content: flex-start;
+  }
+  .run-item-main:active { transform: none; }
+  .run-item-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+  .run-item-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .run-item-name {
+    font-size: 12.5px; font-weight: 600; color: var(--ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+  }
+  .run-item-status {
+    display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
+    font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums;
+  }
+  .run-item-sub {
+    font-size: 11px; color: var(--ink-3);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .run-item-actions { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
+  .run-item-err {
+    font: 11px/1.4 var(--mono); color: var(--danger);
+    padding: 5px 8px; border-radius: 6px;
+    background: var(--danger-tint); box-shadow: inset 0 0 0 0.5px var(--danger-line);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
+  /* ── Progress & Logs ─────────────────────────────────────────────────────────────────────── */
+  .progress-wrap { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
   .progress-meta {
     display: flex; align-items: center; justify-content: space-between;
     font-size: 11.5px; color: var(--ink-2); font-variant-numeric: tabular-nums;
   }
-  .progress-track {
-    height: 4px; width: 100%; border-radius: 99px;
-    background: var(--surface-active); overflow: hidden;
-  }
-  .progress-fill {
-    height: 100%; border-radius: 99px; background: var(--accent);
-    transition: width 260ms ease-out;
-  }
+  .progress-track { height: 4px; width: 100%; border-radius: 99px; background: var(--surface-active); overflow: hidden; }
+  .progress-track.thin { height: 3px; }
+  .progress-fill { height: 100%; border-radius: 99px; background: var(--accent); transition: width 260ms ease-out; }
 
-  /* Live Build Output Console — flat sunken inset, 10px radius, 0.5px hairline */
   .live-log {
-    margin-top: 12px;
-    width: 100%; min-width: 0; max-width: 100%;
-    border-radius: 10px;
-    background: rgba(0, 0, 0, 0.24);
-    box-shadow: inset 0 0 0 0.5px var(--line);
-    overflow: hidden;
+    margin-top: 10px; width: 100%; min-width: 0; max-width: 100%;
+    border-radius: 10px; background: var(--inset-bg);
+    box-shadow: inset 0 0 0 0.5px var(--line); overflow: hidden;
   }
-  html.light .live-log { background: rgba(0, 0, 0, 0.036); }
   .live-log-head {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    height: 32px; padding: 0 6px 0 11px; min-width: 0;
+    height: 30px; padding: 0 6px 0 10px; min-width: 0;
   }
-  .live-log.open .live-log-head {
-    box-shadow: inset 0 -0.5px 0 var(--divider);
-  }
+  .live-log.open .live-log-head { box-shadow: inset 0 -0.5px 0 var(--divider); }
   .live-log-toggle {
     flex: 1; min-width: 0; height: 100%; justify-content: flex-start; gap: 6px;
     font-size: 11.5px; font-weight: 500; line-height: 1; color: var(--ink-2); padding: 0;
   }
   .live-log-toggle:hover { color: var(--ink); }
   .live-log-toggle svg { width: 13px; height: 13px; color: var(--ink-3); }
-  .live-log-count {
-    font-size: 10.5px; font-weight: 400; line-height: 1; color: var(--ink-3);
-    font-variant-numeric: tabular-nums;
-    transform: translateY(0.5px);
-  }
-  .live-log-actions {
-    display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0;
-  }
-  .live-log-mini {
-    width: 22px; height: 22px; padding: 0; border-radius: 6px;
-    font-size: 11px; font-weight: 500; color: var(--ink-2); gap: 4px;
-  }
+  .live-log-count { font-size: 10.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .live-log-actions { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
+  .live-log-mini { width: 22px; height: 22px; padding: 0; border-radius: 6px; color: var(--ink-2); }
   .live-log-mini:hover { background: var(--surface-hover); color: var(--ink); }
   .live-log-mini svg { width: 12px; height: 12px; }
   .live-log-chev { color: var(--ink-3); transition: transform 140ms ease; }
   .live-log.open .live-log-chev { transform: rotate(180deg); }
   .live-log-body {
-    display: none;
-    width: 100%; min-width: 0; max-width: 100%;
-    margin: 0; padding: 9px 11px;
-    max-height: 196px; overflow-y: auto; overflow-x: hidden;
+    display: none; width: 100%; min-width: 0; max-width: 100%;
+    margin: 0; padding: 8px 10px; max-height: 184px; overflow-y: auto; overflow-x: hidden;
     font: 11px/1.55 var(--mono); color: var(--ink-2);
     white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
-    user-select: text; -webkit-user-select: text;
-    scrollbar-width: thin;
+    user-select: text; -webkit-user-select: text; scrollbar-width: thin;
   }
   .live-log.open .live-log-body { display: block; }
   .log-step { color: var(--accent); font-weight: 500; }
@@ -588,145 +601,20 @@
   .log-warn { color: var(--warn); }
   .log-muted { color: var(--ink-3); }
 
-  /* Concentric Segmented Control: outer 10px - 3px pad = 7px active thumb */
-  .seg-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  }
-  .seg-row .icon-btn.ghost { width: 32px; height: 32px; }
-  .seg-track {
-    display: inline-flex; align-items: center; gap: 2px;
-    padding: 3px; border-radius: 10px;
-    background: var(--seg-track);
-    box-shadow: inset 0 0 0 0.5px var(--line);
-  }
-  .seg-btn {
-    height: 26px; padding: 0 11px; border-radius: 7px;
-    font-size: 12px; font-weight: 500; line-height: 1; color: var(--ink-2);
-  }
-  .seg-btn:hover { color: var(--ink); }
-  .seg-btn.active {
-    background: var(--seg-thumb); color: var(--ink);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22), inset 0 0 0 0.5px var(--line);
-  }
-  html.light .seg-btn.active { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), inset 0 0 0 0.5px var(--line); }
-  .seg-count { font-size: 11px; line-height: 1; color: var(--ink-3); font-variant-numeric: tabular-nums; margin-left: 3px; }
-
-  /* Concentric Device List: outer 16px - 6px pad = 10px item; 6px + 14px = 20px left rail */
-  .list-frame {
-    background: var(--surface);
-    border-radius: 16px; padding: 6px;
-    box-shadow: inset 0 0 0 0.5px var(--line), inset 0 0.5px 0 rgba(255, 255, 255, 0.06);
-    display: flex; flex-direction: column; gap: 2px;
-  }
-  .list-row {
-    width: 100%; justify-content: space-between; align-items: center;
-    padding: 8px 14px; border-radius: 10px; text-align: left;
-  }
-  .list-row:hover { background: var(--surface-hover); }
-  .list-row.selected { background: var(--surface-active); }
-  .list-row.selected .list-row-desc { color: var(--ink-2); }
-  .list-row.is-unavailable { opacity: 1; }
-  .list-row.is-unavailable .icon-tile,
-  .list-row.is-unavailable .list-row-title { opacity: 0.54; }
-  .list-row.is-unavailable .list-row-desc:not(.is-warn) { opacity: 0.65; }
-  .list-row.is-unavailable .list-row-desc.is-warn { color: var(--warn); opacity: 0.92; }
-  .list-row-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .list-row-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-  .list-row-title {
-    font-size: 12.5px; font-weight: 500; color: var(--ink);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .list-row-desc {
-    font-size: 11px; color: var(--ink-3);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .list-row-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; color: var(--accent); }
-
-  /* Collapsible Build Settings — exact 16px radius & 20px left/right rail matching .card */
-  .disclosure {
-    background: var(--surface); border-radius: 16px;
-    box-shadow: inset 0 0 0 0.5px var(--line), inset 0 0.5px 0 rgba(255, 255, 255, 0.06);
-    overflow: hidden;
-  }
-  .disclosure-head {
-    width: 100%; justify-content: space-between; padding: 15px 20px;
-    border-radius: 0; line-height: 1;
-  }
-  .disclosure-head:hover { background: var(--surface-subtle); }
-  .disclosure-head:active { transform: none; }
-  .disclosure.open .disclosure-head {
-    box-shadow: inset 0 -0.5px 0 var(--divider);
-  }
-  .disclosure-title { font-size: 13px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; color: var(--ink); }
-  .disclosure-summary {
-    font-size: 11.5px; line-height: 1.2; color: var(--ink-3); margin-left: auto; margin-right: 8px;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%;
-    transition: opacity 120ms ease;
-  }
-  .disclosure.open .disclosure-summary { opacity: 0; pointer-events: none; }
-  .disclosure-body {
-    display: none; flex-direction: column; gap: 14px;
-    padding: 16px 20px 20px;
-  }
-  .disclosure.open .disclosure-body { display: flex; }
-  .disclosure.open .disclosure-chevron { transform: rotate(180deg); }
-  .disclosure-chevron { color: var(--ink-3); transition: transform 150ms ease; flex-shrink: 0; }
-
-  .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-  .field-label { font-size: 11.5px; font-weight: 500; line-height: 1.2; color: var(--ink-3); }
-  .field-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .field-action {
-    width: 34px; height: 34px; flex-shrink: 0;
-    box-shadow: inset 0 0 0 0.5px var(--line-strong);
-  }
-  .select-wrap {
-    position: relative; flex: 1; min-width: 0; display: flex; align-items: center;
-  }
-  .select-chev {
-    position: absolute; right: 11px; top: 50%; transform: translateY(-50%);
-    width: 14px; height: 14px; color: var(--ink-3); pointer-events: none;
-    transition: color 110ms ease;
-  }
-  .select-wrap:hover .select-chev { color: var(--ink-2); }
-  select, input[type="text"], input[type="password"] {
-    appearance: none; -webkit-appearance: none;
-    width: 100%; height: 34px; padding: 0 12px; border-radius: 8px;
-    background: rgba(0, 0, 0, 0.24); color: var(--ink);
-    border: none; box-shadow: inset 0 0 0 0.5px var(--line-strong);
-    font: 12.5px/1.3 var(--sans); outline: none;
-    user-select: text; -webkit-user-select: text;
-    transition-property: background-color, box-shadow, opacity;
-    transition-duration: 110ms; transition-timing-function: ease-out;
-  }
-  html.light select, html.light input[type="text"], html.light input[type="password"] {
-    background: #f4f4f6;
-  }
-  select {
-    padding: 0 34px 0 12px; cursor: pointer;
-    text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
-  }
-  select:hover:not(:disabled),
-  input[type="text"]:hover:not(:disabled),
-  input[type="password"]:hover:not(:disabled) {
-    background: var(--surface-hover);
-  }
-  select:disabled, input:disabled { opacity: 0.55; cursor: default; }
-  select:focus, input[type="text"]:focus, input[type="password"]:focus {
-    box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 2px rgba(10, 132, 255, 0.20);
-  }
-  html.light select:focus,
-  html.light input[type="text"]:focus,
-  html.light input[type="password"]:focus {
-    box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 2px rgba(0, 122, 255, 0.16);
-  }
-
-  /* Restrained Tint & Shade Alerts (8% tint + 0.5px matching hairline, ZERO thick left stripes) */
+  /* ── Alerts & Progressive Disclosure (14px radius) ───────────────────────────────────────── */
   .notice {
-    border-radius: 16px; padding: 16px 20px;
+    border-radius: 14px; padding: 15px 16px;
     display: flex; flex-direction: column; gap: 10px;
     font-size: 12px; line-height: 1.5;
   }
-  .notice.warn { background: var(--warn-tint); box-shadow: inset 0 0 0 0.5px var(--warn-line); }
+  .notice.warn {
+    background: linear-gradient(180deg, rgba(255, 159, 10, 0.10) 0%, rgba(255, 159, 10, 0.024) 46%, var(--surface) 100%);
+    box-shadow: inset 0 0 0 0.5px var(--warn-line), inset 0 0.5px 0 rgba(255, 159, 10, 0.16);
+  }
+  html.light .notice.warn {
+    background: linear-gradient(180deg, rgba(255, 159, 10, 0.07) 0%, rgba(255, 159, 10, 0.015) 46%, var(--surface) 100%);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), inset 0 0 0 0.5px var(--warn-line);
+  }
   .notice.danger {
     background: linear-gradient(180deg, rgba(255, 69, 58, 0.10) 0%, rgba(255, 69, 58, 0.025) 44%, var(--surface) 100%);
     box-shadow: inset 0 0 0 0.5px var(--danger-line), inset 0 0.5px 0 rgba(255, 105, 97, 0.16);
@@ -735,56 +623,141 @@
     background: linear-gradient(180deg, rgba(215, 0, 21, 0.06) 0%, rgba(215, 0, 21, 0.015) 44%, var(--surface) 100%);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), inset 0 0 0 0.5px var(--danger-line);
   }
-  .notice.danger .code-block { background: #131316; }
-  html.light .notice.danger .code-block { background: rgba(0, 0, 0, 0.04); }
   .notice-title { font-weight: 600; font-size: 12.5px; color: var(--ink); }
   .notice.warn .notice-title { color: var(--warn); }
   .notice.danger .notice-title { color: var(--danger); }
+  .notice.danger .code-block { background: #131316; }
+  html.light .notice.danger .code-block { background: rgba(0, 0, 0, 0.04); }
+
   .code-block {
-    margin: 0; padding: 10px 12px; border-radius: 8px;
+    margin: 0; padding: 10px 11px; border-radius: 8px;
     width: 100%; min-width: 0; max-width: 100%;
-    background: rgba(0, 0, 0, 0.24);
-    box-shadow: inset 0 0 0 0.5px var(--line);
+    background: var(--inset-bg); box-shadow: inset 0 0 0 0.5px var(--line);
     font: 11px/1.55 var(--mono); color: var(--ink-2);
-    overflow-x: hidden; overflow-y: auto; max-height: 180px;
+    overflow-x: hidden; overflow-y: auto; max-height: 170px;
     white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
     user-select: text; -webkit-user-select: text;
   }
-  html.light .code-block { background: rgba(0, 0, 0, 0.04); }
 
-  /* Quiet footnote for non-mobile worktree when another worktree is running */
+  .disclosure-toggle {
+    width: 100%; justify-content: space-between; padding: 2px 0;
+    font-size: 12px; font-weight: 500; color: var(--ink-2);
+  }
+  .disclosure-toggle:hover { color: var(--ink); }
+  .disclosure-toggle svg { width: 13px; height: 13px; color: var(--ink-3); transition: transform 150ms ease; }
+  .disclosure-toggle.open svg { transform: rotate(180deg); }
+
+  /* ── Inputs, Native Switch & Secret Field ────────────────────────────────────────────────── */
+  .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .field-label { font-size: 11.5px; font-weight: 500; line-height: 1.2; color: var(--ink-3); }
+  input[type="text"], input[type="password"] {
+    appearance: none; -webkit-appearance: none;
+    width: 100%; height: 32px; padding: 0 10px; border-radius: 8px;
+    background: var(--inset-bg); color: var(--ink);
+    border: none; box-shadow: inset 0 0 0 0.5px var(--line-strong);
+    font: 12px/1.3 var(--sans); outline: none;
+    user-select: text; -webkit-user-select: text;
+    transition: background-color 110ms ease-out, box-shadow 110ms ease-out;
+  }
+  input[type="text"]:focus, input[type="password"]:focus {
+    box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 2px rgba(10, 132, 255, 0.20);
+  }
+
+  /* Native macOS-feel Switch (36x20px) */
+  .switch {
+    position: relative; width: 36px; height: 20px; padding: 0; border-radius: 99px; flex-shrink: 0;
+    background: var(--surface-active);
+    box-shadow: inset 0 0 0 0.5px var(--line-strong);
+    transition: background-color 160ms ease, box-shadow 160ms ease;
+  }
+  .switch[aria-checked="true"] {
+    background: var(--ok);
+    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 2px; left: 2px;
+    width: 16px; height: 16px; border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.32);
+    transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .switch[aria-checked="true"]::after { transform: translateX(16px); }
+  .switch:active:not(:disabled) { transform: none; }
+
+  /* Secret Field (32px recessed box with internal show/hide + copy icons) */
+  .secret-field {
+    display: flex; align-items: center; gap: 4px;
+    height: 32px; padding: 0 4px 0 10px; border-radius: 8px;
+    background: var(--inset-bg);
+    box-shadow: inset 0 0 0 0.5px var(--line);
+    min-width: 0;
+  }
+  .secret-val {
+    flex: 1; min-width: 0;
+    font: 11.5px/1 var(--mono); color: var(--ink-2);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    user-select: text; -webkit-user-select: text;
+  }
+  .secret-ico {
+    width: 24px; height: 24px; padding: 0; border-radius: 6px;
+    color: var(--ink-3); flex-shrink: 0;
+  }
+  .secret-ico:hover { background: var(--surface-hover); color: var(--ink); }
+  .secret-ico.ok { color: var(--ok); }
+  .secret-ico svg { width: 13px; height: 13px; }
+
+  /* ── Remote Bridge Subview Rows ──────────────────────────────────────────────────────────── */
+  .share-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .share-meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .share-title { font-size: 13px; font-weight: 600; color: var(--ink); }
+  .share-sub { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--ink-3); }
+
+  .kv-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; }
+  .kv-key { font-size: 12px; color: var(--ink-3); flex-shrink: 0; }
+  .copy-pill {
+    height: 24px; padding: 0 8px; border-radius: 6px; max-width: 74%;
+    font-family: var(--mono); font-size: 11px; font-weight: 400; color: var(--ink-2);
+    background: var(--code-bg); box-shadow: inset 0 0 0 0.5px var(--line);
+    justify-content: flex-start; min-width: 0;
+  }
+  .copy-pill:hover { background: var(--surface-hover); color: var(--ink); }
+  .copy-pill.ok { color: var(--ok); box-shadow: inset 0 0 0 0.5px var(--ok-halo); }
+  .copy-pill-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+  .host-entry { display: flex; flex-direction: column; gap: 8px; padding: 7px 8px; border-radius: 8px; }
+  .host-entry:hover { background: var(--surface-subtle); }
+  .host-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+  .host-left { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
+  .host-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .host-name { font-size: 12.5px; font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .host-sub { font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .host-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .host-manual {
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 10px; border-radius: 8px;
+    background: var(--surface-subtle);
+    box-shadow: inset 0 0 0 0.5px var(--line);
+  }
+
+  /* ── Feedback, Footnotes, Empty States ───────────────────────────────────────────────────── */
   .footnote {
-    display: flex; align-items: center; gap: 8px;
-    padding: 0 4px; color: var(--ink-3); font-size: 12px; line-height: 1.45;
+    display: flex; align-items: center; gap: 7px; padding: 0 4px;
+    color: var(--ink-3); font-size: 11.5px; line-height: 1.45;
   }
-  .footnote svg { width: 14px; height: 14px; flex-shrink: 0; opacity: 0.72; }
+  .footnote svg { width: 13.5px; height: 13.5px; flex-shrink: 0; opacity: 0.72; }
 
-  /* Calm Empty State (only shown when truly nothing is running and no project exists) */
   .empty {
-    padding: 44px 20px; text-align: center;
-    display: flex; flex-direction: column; align-items: center; gap: 10px;
+    padding: 40px 16px; text-align: center;
+    display: flex; flex-direction: column; align-items: center; gap: 9px;
   }
-  .empty .icon-tile { width: 40px; height: 40px; border-radius: 10px; }
-  .empty .icon-tile svg { width: 18px; height: 18px; }
+  .empty .icon-tile { width: 38px; height: 38px; border-radius: 10px; }
+  .empty .icon-tile svg { width: 17px; height: 17px; }
   .empty h3 { margin: 2px 0 0; font-size: 13.5px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
   .empty p { margin: 0; font-size: 12px; color: var(--ink-3); max-width: 260px; line-height: 1.5; }
 
-  /* Error banner & compact error summary inset */
   .err-text {
     font-size: 12px; color: var(--danger); padding: 0 2px; line-height: 1.5;
     min-width: 0; max-width: 100%; overflow-wrap: anywhere; word-break: break-word;
-  }
-  .err-inset {
-    margin-top: 14px; padding: 10px 12px; border-radius: 8px;
-    width: 100%; min-width: 0; max-width: 100%;
-    background: var(--danger-tint);
-    box-shadow: inset 0 0 0 0.5px var(--danger-line);
-    font: 11.5px/1.55 var(--mono); color: var(--danger);
-    user-select: text; -webkit-user-select: text;
-  }
-  .err-inset-text {
-    white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
-    display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
   }
   .ai-status {
     display: flex; align-items: center; gap: 6px;
@@ -793,72 +766,13 @@
   }
   .ai-status.err { color: var(--danger); }
   .ai-status svg { width: 13px; height: 13px; flex-shrink: 0; }
-  .link-btn { color: var(--accent); font-size: 12px; font-weight: 500; padding: 0 6px; height: 28px; border-radius: 6px; }
-  .link-btn:hover { background: rgba(10, 132, 255, 0.10); }
-
-  /* Remote Discovery & Remote Bridge card additions */
-  .bridge-head-right {
-    display: inline-flex; align-items: center; gap: 7px; margin-left: auto; margin-right: 8px;
-    font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums;
-  }
-  .bridge-section-label {
-    font-size: 11.5px; font-weight: 500; line-height: 1.2;
-    color: var(--ink-3);
-  }
-  .bridge-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    min-height: 28px;
-  }
-  .bridge-host-list {
-    display: flex; flex-direction: column; gap: 6px;
-  }
-  .bridge-host-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    padding: 8px 10px; border-radius: 10px;
-    background: var(--surface-subtle);
-    box-shadow: inset 0 0 0 0.5px var(--line);
-  }
-  .bridge-host-meta {
-    display: flex; flex-direction: column; gap: 1px; min-width: 0;
-  }
-  .bridge-host-name {
-    font-size: 12.5px; font-weight: 500; color: var(--ink);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .bridge-host-sub {
-    font-size: 11px; color: var(--ink-3);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .bridge-token-row {
-    display: flex; align-items: center; gap: 6px; min-width: 0;
-  }
-  .bridge-token-box {
-    flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: 8px;
-    display: flex; align-items: center;
-    background: rgba(0, 0, 0, 0.24);
-    box-shadow: inset 0 0 0 0.5px var(--line);
-    font: 11.5px/1 var(--mono); color: var(--ink-2);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    user-select: text; -webkit-user-select: text;
-  }
-  html.light .bridge-token-box { background: #f4f4f6; }
-  .btn-xs {
-    height: 28px; padding: 0 10px; border-radius: 7px;
-    font-size: 11.5px; font-weight: 500; line-height: 1;
-  }
-  .setup-feedback {
-    font-size: 11.5px; line-height: 1.45; color: var(--ok);
-    overflow-wrap: anywhere;
-  }
+  .setup-feedback { font-size: 11.5px; line-height: 1.45; color: var(--ok); overflow-wrap: anywhere; padding: 0 2px; }
   .setup-feedback.warn { color: var(--warn); }
   .setup-feedback.err { color: var(--danger); }
-  .hint-text {
-    font-size: 11.5px; line-height: 1.45; color: var(--ink-3);
-  }
+  .hint-text { font-size: 11.5px; line-height: 1.45; color: var(--ink-3); }
 
-  /* Loading skeleton */
   .skel {
-    height: 132px; border-radius: 16px;
+    height: 124px; border-radius: 14px;
     background: var(--surface); box-shadow: inset 0 0 0 0.5px var(--line);
     opacity: 0.6;
   }
@@ -875,8 +789,9 @@
 <script>
 const root = document.getElementById('root');
 
-// ── Persistent UI state ───────────────────────────────────────────────────────────────────────
+// ── UI State ──────────────────────────────────────────────────────────────────────────────────
 let state = null;
+let view = 'main'; // 'main' | 'bridge'
 let devices = null;
 let devicesError = null;
 let schemes = null;
@@ -885,17 +800,17 @@ let configurations = null;
 let schemesError = null;
 let schemesLoading = false;
 let devicesLoading = false;
+let bridgeRefreshing = false;
 let busy = null;
 let errorMsg = null;
 let previewNotice = null;
 let previewLink = null;
-let pickerOpen = readPref('pickerOpen', true);
+let pickerOpen = false;
 let targetPickerOpen = false;
 let configMenuOpen = false;
 let showAllSchemes = false;
 let showAllDevices = false;
 let destTab = readPref('destTab', 'simulators');
-let buildOpen = false;
 let logOpen = false;
 let liveLogOpen = readPref('liveLogOpen', true);
 let inlineLogs = {};
@@ -904,10 +819,23 @@ let schemesKey = null;
 let hostKey = null;
 let tokenDraft = '';
 let overrideDraft = '';
-let bridgeOpen = readPref('bridgeOpen', false);
+let remoteManualOpen = false;
 let bridgeTokenVisible = false;
 let bridgeCopied = false;
+let bridgeAddrCopied = false;
+let manualHostOpen = {};
+let manualHostDrafts = {};
 let setupFeedback = {};
+
+function readPref(key, fallback) {
+  try {
+    const v = localStorage.getItem('mobilebridge:' + key);
+    return v === null ? fallback : JSON.parse(v);
+  } catch { return fallback; }
+}
+function writePref(key, val) {
+  try { localStorage.setItem('mobilebridge:' + key, JSON.stringify(val)); } catch {}
+}
 
 // ── 11-language i18n synced with window.orca.locale ───────────────────────────────────────────
 let i18nDict = {};
@@ -932,9 +860,7 @@ async function initI18n() {
       i18nLang = res.lang || 'en';
       document.documentElement.lang = i18nLang === 'zh' ? 'zh-CN' : i18nLang;
     }
-  } catch {
-    // Fall back to English defaults cleanly.
-  }
+  } catch {}
 }
 
 async function copyText(text) {
@@ -959,16 +885,6 @@ async function copyText(text) {
   }
 }
 
-function readPref(key, fallback) {
-  try {
-    const v = localStorage.getItem('mobilebridge:' + key);
-    return v === null ? fallback : JSON.parse(v);
-  } catch { return fallback; }
-}
-function writePref(key, val) {
-  try { localStorage.setItem('mobilebridge:' + key, JSON.stringify(val)); } catch {}
-}
-
 // ── Crisp Monochrome SVG Icons ────────────────────────────────────────────────────────────────
 const ICO = {
   iphone: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="1.75" width="7" height="12.5" rx="1.6"/><path d="M7 12h2"/></svg>',
@@ -984,8 +900,10 @@ const ICO = {
   play: '<svg class="icon-play" viewBox="0 0 16 16" fill="currentColor"><path d="M4.5 3.3a.65.65 0 0 1 1-.55l7.25 4.7a.65.65 0 0 1 0 1.1L5.5 13.25a.65.65 0 0 1-1-.55V3.3Z"/></svg>',
   refresh: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.25 8a5.25 5.25 0 1 1-1.38-3.55"/><path d="M13.25 2.75v2.5h-2.5"/></svg>',
   chevron: '<svg class="dest-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 6.25 3.5 3.5 3.5-3.5"/></svg>',
-  schevron: '<svg class="select-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 6.25 3.5 3.5 3.5-3.5"/></svg>',
-  dchevron: '<svg class="disclosure-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 6.25 3.5 3.5 3.5-3.5"/></svg>',
+  chevRight: '<svg class="bridge-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6.25 4.5 3.5 3.5-3.5 3.5"/></svg>',
+  chevLeft: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.75 4.5 6.25 8l3.5 3.5"/></svg>',
+  chevDown: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 6.25 3.5 3.5 3.5-3.5"/></svg>',
+  close: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5"/></svg>',
   check: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-6.5"/></svg>',
   plus: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.25v9.5M3.25 8h9.5"/></svg>',
   folder: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.25 4.5A1.5 1.5 0 0 1 3.75 3h2.6l1.3 1.5h4.6a1.5 1.5 0 0 1 1.5 1.5v5.5a1.5 1.5 0 0 1-1.5 1.5h-8.5a1.5 1.5 0 0 1-1.5-1.5v-7Z"/></svg>',
@@ -993,7 +911,10 @@ const ICO = {
   doc: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M4.25 2.25h5l3 3v8.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-10.5a1 1 0 0 1 1-1Z"/><path d="M9 2.25v3.25h3.25"/><path d="M5.75 8.5h4.5M5.75 11h3"/></svg>',
   rocket: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 6.5 6.5 9.5"/><path d="M13.5 2.5c-3.5 0-6.2 1.2-8 3L3 6.2 4.8 8 8 11.2 9.8 13l.7-2.5c1.8-1.8 3-4.5 3-8Z"/><path d="M3.25 10.5c-.9.5-1.25 1.75-1.25 3 1.25 0 2.5-.35 3-1.25"/></svg>',
   copy: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3.5 10.5h-.75a1.25 1.25 0 0 1-1.25-1.25v-6.5A1.25 1.25 0 0 1 2.75 1.5h6.5a1.25 1.25 0 0 1 1.25 1.25v.75"/></svg>',
-  bridge: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M2.25 10.5c1.3-3.2 3.3-4.75 5.75-4.75s4.45 1.55 5.75 4.75"/><path d="M2 10.5h12"/><path d="M5 10.5v2.25M11 10.5v2.25"/></svg>'
+  eye: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M1.75 8s2.25-4 6.25-4 6.25 4 6.25 4-2.25 4-6.25 4-6.25-4-6.25-4Z"/><circle cx="8" cy="8" r="1.75"/></svg>',
+  eyeOff: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M2.25 2.25 13.75 13.75"/><path d="M6.6 4.16A6.4 6.4 0 0 1 8 4c4 0 6.25 4 6.25 4a11 11 0 0 1-2.1 2.6"/><path d="M9.4 11.84A6.4 6.4 0 0 1 8 12c-4 0-6.25-4-6.25-4a11 11 0 0 1 2.4-2.85"/></svg>',
+  dots: '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.15"/><circle cx="8" cy="8" r="1.15"/><circle cx="12.5" cy="8" r="1.15"/></svg>',
+  bridge: '<svg class="bridge-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M2.25 10.5c1.3-3.2 3.3-4.75 5.75-4.75s4.45 1.55 5.75 4.75"/><path d="M2 10.5h12"/><path d="M5 10.5v2.25M11 10.5v2.25"/></svg>'
 };
 
 function esc(s) {
@@ -1165,6 +1086,8 @@ function receiveState(next) {
   if (hk !== hostKey) {
     hostKey = hk;
     devices = null;
+    remoteManualOpen = false;
+    pickerOpen = false;
     void loadDevices();
   }
   const project = next.config && next.config.project;
@@ -1237,11 +1160,11 @@ async function openPreviewFor(udid, key) {
   });
 }
 
-function renderAvatar(iconDataUri, fallbackSvg, alt) {
+function renderAvatar(iconDataUri, fallbackSvg, alt, small) {
   if (iconDataUri && iconDataUri.startsWith('data:image/')) {
-    return `<div class="app-icon"><img src="${esc(iconDataUri)}" alt="${esc(alt || '')}" draggable="false" /></div>`;
+    return `<div class="app-icon${small ? ' sm' : ''}"><img src="${esc(iconDataUri)}" alt="${esc(alt || '')}" draggable="false" /></div>`;
   }
-  return `<div class="icon-tile">${fallbackSvg}</div>`;
+  return `<div class="icon-tile${small ? ' sm' : ''}">${fallbackSvg}</div>`;
 }
 
 function wsKey(ws) {
@@ -1336,9 +1259,24 @@ async function refreshInlineLogQuiet(key, path, kind) {
         render();
       }
     }
-  } catch {
-    // Ignore transient poll errors while streaming live console output.
-  }
+  } catch {}
+}
+
+function renderLogLinesHtml(text) {
+  if (!text) return '<span class="log-muted">' + esc(t('log.waiting', null, 'Waiting for build output…')) + '</span>';
+  return text.split('\n').map((line) => {
+    const safe = esc(line);
+    if (/^(▸|\*\* BUILD )/.test(line)) return '<span class="log-step">' + safe + '</span>';
+    if (/(\berror:|fatal error|❌|✗ |^e: |^ERROR:|FAILED)/i.test(line)) return '<span class="log-err">' + safe + '</span>';
+    if (/(\bwarning:|⚠️|^w: )/i.test(line)) return '<span class="log-warn">' + safe + '</span>';
+    return safe;
+  }).join('\n');
+}
+
+function logLineCountLabel(text) {
+  if (!text) return '';
+  const n = text.split('\n').length;
+  return n === 1 ? t('log.oneLine', null, '1 line') : t('log.manyLines', { count: n }, n + ' lines');
 }
 
 function renderInlineLogPanel(key, path, kind) {
@@ -1370,24 +1308,7 @@ function renderInlineLogPanel(key, path, kind) {
   `;
 }
 
-function renderLogLinesHtml(text) {
-  if (!text) return '<span class="log-muted">' + esc(t('log.waiting', null, 'Waiting for build output…')) + '</span>';
-  return text.split('\n').map((line) => {
-    const safe = esc(line);
-    if (/^(▸|\*\* BUILD )/.test(line)) return '<span class="log-step">' + safe + '</span>';
-    if (/(\berror:|fatal error|❌|✗ |^e: |^ERROR:|FAILED)/i.test(line)) return '<span class="log-err">' + safe + '</span>';
-    if (/(\bwarning:|⚠️|^w: )/i.test(line)) return '<span class="log-warn">' + safe + '</span>';
-    return safe;
-  }).join('\n');
-}
-
-function logLineCountLabel(text) {
-  if (!text) return '';
-  const n = text.split('\n').length;
-  return n === 1 ? t('log.oneLine', null, '1 line') : t('log.manyLines', { count: n }, n + ' lines');
-}
-
-function renderLiveLogBox(key, liveLog, terminalActionHtml) {
+function renderLiveLogBox(key, liveLog) {
   const count = logLineCountLabel(liveLog);
   return `
     <div class="live-log${liveLogOpen ? ' open' : ''}">
@@ -1398,7 +1319,6 @@ function renderLiveLogBox(key, liveLog, terminalActionHtml) {
           <span class="live-log-count" data-live-log-count="${esc(key)}">${esc(count)}</span>
         </button>
         <div class="live-log-actions">
-          ${terminalActionHtml || ''}
           <button type="button" class="live-log-mini" data-act="toggle-live-log" title="${esc(liveLogOpen ? t('log.collapse', null, 'Collapse build log') : t('log.expand', null, 'Expand build log'))}">
             <svg class="live-log-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 6.25 3.5 3.5 3.5-3.5"/></svg>
           </button>
@@ -1409,98 +1329,394 @@ function renderLiveLogBox(key, liveLog, terminalActionHtml) {
   `;
 }
 
-// ── Rendering ─────────────────────────────────────────────────────────────────────────────────
-function renderOtherRuns(s) {
-  if (!s.otherRuns || s.otherRuns.length === 0) return '';
-  const cards = s.otherRuns.map((other, idx) => {
-    const ws = other.workspace;
-    const r = other.run;
-    const active = isActivePhase(r.phase);
-    const live = active || r.phase === 'running';
-    const isErr = r.phase === 'failed' || r.phase === 'crashed';
-    const platLabel = r.platform ? (r.platform === 'ios' ? (r.destinationOsFamily === 'tvos' ? 'tvOS' : 'iOS') : 'Android') : '';
-    const icon = deviceSvg(r.destinationName, r.platform || 'ios', r.destinationOsFamily);
-    const canPrev = Boolean(r.destinationUdid && r.destinationKind && r.platform && supportsPreview({ platform: r.platform, kind: r.destinationKind, osFamily: r.destinationOsFamily }));
-    const dur = r.phase === 'running' && r.startedAt ? formatDuration(r.startedAt) : '';
-    const prog = active ? progressOf(r) : 0;
-    const key = wsKey(ws);
-    const isRemote = Boolean(ws.environment);
-    const errPrimary = r.errors && r.errors[0]
-      ? (r.errors[0].endsWith(':') && r.errors[1] ? r.errors[0] + '\n' + r.errors[1] : r.errors[0])
-      : (r.message || t('alert.buildFailed', null, 'Build failed'));
-    const errRaw = r.phase === 'crashed' ? (r.crashTitle || phaseLabel('crashed')) : errPrimary;
-    const errShort = shortenPaths(errRaw, ws.path);
-    const hasLog = Boolean(r.phase === 'crashed' ? r.crashPath : r.logPath);
-    const aiBusy = busy === 'ai:' + key;
-    const logPanelOpen = Boolean(inlineLogs[key] && inlineLogs[key].open);
+function renderSetupFeedback(envId) {
+  const fb = setupFeedback[envId];
+  if (!fb) return '';
+  const cls = fb.tone === 'err' ? ' err' : fb.tone === 'warn' ? ' warn' : '';
+  return `<div class="setup-feedback${cls}">${esc(fb.text)}</div>`;
+}
 
-    return `
-      <div class="card${isErr ? ' is-danger' : ''}">
-        <div class="card-head">
-          <div class="identity">
-            ${renderAvatar(r.appIcon, icon, r.scheme || ws.name)}
-            <div class="title-line">
-              <h2 class="card-title">${esc(r.scheme || ws.name)}</h2>
-              ${platLabel ? `<span class="platform-tag">${esc(platLabel)}</span>` : ''}
-            </div>
-          </div>
-          <div class="status">
-            <span class="status-dot ${dotClass(r.phase)}"></span>
-            <span>${esc(phaseLabel(r.phase))}</span>
-            ${dur ? `<span class="status-sep">·</span><span class="status-time" data-dur="${r.startedAt}">${esc(dur)}</span>` : ''}
-          </div>
+async function runAutoSetup(envId, envName) {
+  const tag = 'setup:' + envId;
+  busy = tag;
+  delete setupFeedback[envId];
+  render();
+  try {
+    const res = await window.orca.plugin.request('remote.autoSetup', { envId }, { timeoutMs: 35000 });
+    if (res && res.state) receiveState(res.state);
+    if (res && res.ok) {
+      if (res.connected) {
+        setupFeedback[envId] = { tone: 'ok', text: t('remote.setupConnected', { name: envName }, 'Connected to ' + envName) };
+        void loadDevices();
+      } else {
+        setupFeedback[envId] = {
+          tone: 'warn',
+          text: t('remote.setupSavedNeedUrl', { name: envName }, 'Token saved for ' + envName + '. Add a Tailscale / HTTPS Bridge URL if connecting through Relay.')
+        };
+      }
+    } else {
+      const code = res && res.code;
+      const msg = code === 'not_installed'
+        ? t('remote.setupNotInstalled', { name: envName }, 'Install Angel MobileBridge on ' + envName + ' first, then click Set up again.')
+        : code === 'disabled'
+          ? t('remote.setupDisabled', { name: envName }, 'Enable Angel MobileBridge on ' + envName + ', then try again.')
+          : code === 'no_worktree'
+            ? t('remote.setupNoWorktree', { name: envName }, 'Open any worktree on ' + envName + ' first, or copy its token from Remote Bridge.')
+            : t('remote.setupFailed', { reason: (res && res.message) || 'Unknown error' }, 'Auto-setup failed: ' + ((res && res.message) || 'Unknown error'));
+      setupFeedback[envId] = { tone: code === 'not_installed' || code === 'disabled' || code === 'no_worktree' ? 'warn' : 'err', text: msg };
+    }
+  } catch (e) {
+    setupFeedback[envId] = { tone: 'err', text: t('remote.setupFailed', { reason: (e && e.message) || String(e) }, 'Auto-setup failed: ' + ((e && e.message) || String(e))) };
+  } finally {
+    busy = null;
+    render();
+  }
+}
+
+// ── Topbar (28px, persistent across all states) ───────────────────────────────────────────────
+function renderMainTopBar(s) {
+  const ws = s.workspace;
+  const env = ws && ws.environment;
+  const via = s.transport === 'bridge' ? 'Bridge' : s.transport === 'ssh' ? 'SSH' : '';
+  let ctxText = t('nav.noWorkspace', null, 'No workspace');
+  if (ws) {
+    const label = ws.branch || ws.name;
+    if (env) ctxText = via ? `${label} · ${env.name} · ${via}` : `${label} · ${env.name}`;
+    else ctxText = label;
+  }
+  const bs = s.bridgeServer;
+  const hasPending = (s.pairedHosts || []).some((h) => !h.configured && !h.dismissed);
+  const hasWarn = Boolean(s.remoteError || hasPending || (bs && bs.enabled && bs.error));
+  const isListening = Boolean(bs && bs.enabled && bs.listening && !bs.error);
+  const indicator = hasWarn
+    ? '<span class="status-dot warn"></span>'
+    : isListening
+      ? '<span class="status-dot running"></span>'
+      : ICO.bridge;
+
+  return `
+    <div class="topbar">
+      <div class="topbar-ctx" title="${esc(ctxText)}">
+        ${ws ? ICO.branch : ICO.folder}
+        <span class="topbar-ctx-text">${esc(ctxText)}</span>
+      </div>
+      <button type="button" class="topbar-bridge" data-act="open-bridge-view">
+        ${indicator}
+        <span>${esc(t('bridge.title', null, 'Remote Bridge'))}</span>
+        ${ICO.chevRight}
+      </button>
+    </div>
+  `;
+}
+
+// ── Single-Line Remote Discovery Bar (local only, opt-in) ─────────────────────────────────────
+function renderDiscoveryBar(s) {
+  if (s.workspace && s.workspace.environment) return '';
+  const pending = (s.pairedHosts || []).filter((h) => !h.configured && !h.dismissed);
+  if (!pending.length) return '';
+  const single = pending.length === 1 ? pending[0] : null;
+  const text = single
+    ? t('remote.discoveredOne', { name: single.name }, 'Remote Mac · ' + single.name)
+    : t('remote.discoveredMany', { count: pending.length }, pending.length + ' paired remote Macs');
+  const isBusy = single && busy === 'setup:' + single.id;
+
+  return `
+    <div class="discover-wrap">
+      <div class="discover-bar">
+        <div class="discover-left">
+          <span class="status-dot warn"></span>
+          <span class="discover-text" title="${esc(text)}">${esc(text)}</span>
         </div>
-
-        <div class="kv-list">
-          ${r.destinationName ? `<div class="kv-row"><span class="kv-key">${esc(t('kv.device', null, 'Device'))}</span><span class="kv-val">${esc(r.destinationName)}</span></div>` : ''}
-          <div class="kv-row"><span class="kv-key">${esc(t('kv.worktree', null, 'Worktree'))}</span><span class="kv-val mono">${esc(ws.branch || ws.name)}</span></div>
-          ${ws.environment ? `<div class="kv-row"><span class="kv-key">${esc(t('kv.host', null, 'Host'))}</span><span class="kv-val">${esc(ws.environment.name)}</span></div>` : ''}
-        </div>
-
-        ${active ? `
-          <div class="progress-wrap">
-            <div class="progress-meta">
-              <span>${esc(stepLabel(r.phase))}</span>
-              <span data-prog-meta="other:${idx}">${prog}%${r.startedAt ? ' · ' + esc(formatDuration(r.startedAt)) : ''}</span>
-            </div>
-            <div class="progress-track"><div class="progress-fill" data-prog-bar="other:${idx}" style="width:${prog}%"></div></div>
-          </div>
-          ${renderLiveLogBox(key, r.liveLog, '')}
-        ` : isErr ? `
-          <div class="err-inset"><div class="err-inset-text">${esc(errShort)}</div></div>
-        ` : ''}
-
-        ${!active ? renderInlineLogPanel(key, ws.path, isErr ? 'build' : 'out') : ''}
-        ${aiFeedback[key] ? `<div style="margin-top:10px">${renderAiFeedback(key)}</div>` : ''}
-
-        <div class="hairline"></div>
-
-        <div class="actions-row">
-          ${isErr ? `
-            <button type="button" class="btn btn-primary" data-act="other-ai-fix" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.sparkle}<span>${esc(aiBusy ? t('btn.sending', null, 'Sending…') : t('btn.fixWithAi', null, 'Fix with AI'))}</span></button>
-            ${hasLog ? `<button type="button" class="btn btn-secondary" data-act="other-open-log" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.doc}<span>${esc(r.phase === 'crashed' ? t('btn.crashReport', null, 'Crash report') : t('btn.openLog', null, 'Open log'))}</span></button>` : ''}
-            ${!isRemote && s.canNavigate ? `<button type="button" class="btn btn-ghost" data-act="other-ws" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.branch}<span>${esc(t('btn.worktree', null, 'Worktree'))}</span></button>` : ''}
+        <div class="discover-actions">
+          ${single ? `
+            <button type="button" class="btn-xs btn-secondary" data-act="auto-setup-host" data-env-id="${esc(single.id)}" data-env-name="${esc(single.name)}" ${busy ? 'disabled' : ''}>${esc(isBusy ? t('remote.settingUp', null, 'Setting up…') : t('remote.configureShort', null, 'Set up'))}</button>
+            <button type="button" class="discover-close" data-act="dismiss-setup-host" data-env-id="${esc(single.id)}" title="${esc(t('remote.dismissTip', null, 'Not now'))}" aria-label="${esc(t('remote.dismissTip', null, 'Not now'))}" ${busy ? 'disabled' : ''}>${ICO.close}</button>
           ` : `
-            ${canPrev ? `<button type="button" class="btn btn-primary" data-act="other-preview" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.preview}<span>${esc(t('btn.preview', null, 'Preview'))}</span></button>` : ''}
-            ${!active && (isRemote || !canPrev) ? `<button type="button" class="btn ${!canPrev ? 'btn-primary' : 'btn-secondary'}" data-act="other-logs" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.terminal}<span>${esc(logPanelOpen ? t('btn.hideLogs', null, 'Hide logs') : t('btn.logs', null, 'Logs'))}</span></button>` : ''}
-            ${!isRemote ? `
-              ${s.canNavigate && r.terminalId ? `<button type="button" class="btn btn-secondary" data-act="other-term" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.terminal}<span>${esc(t('btn.terminal', null, 'Terminal'))}</span></button>` : ''}
-              ${s.canNavigate ? `<button type="button" class="btn btn-ghost" data-act="other-ws" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.branch}<span>${esc(t('btn.worktree', null, 'Worktree'))}</span></button>` : ''}
-            ` : ''}
-            ${live ? `<button type="button" class="btn btn-danger-quiet actions-end" data-act="other-stop" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.stop}<span>${esc(t('btn.stop', null, 'Stop'))}</span></button>` : ''}
+            <button type="button" class="btn-xs btn-secondary" data-act="open-bridge-view" ${busy ? 'disabled' : ''}>${esc(t('remote.configureShort', null, 'Set up'))}</button>
+            <button type="button" class="discover-close" data-act="dismiss-all-pending" title="${esc(t('remote.dismissTip', null, 'Not now'))}" aria-label="${esc(t('remote.dismissTip', null, 'Not now'))}" ${busy ? 'disabled' : ''}>${ICO.close}</button>
           `}
         </div>
       </div>
-    `;
-  }).join('');
+      ${single ? renderSetupFeedback(single.id) : ''}
+    </div>
+  `;
+}
+
+// ── Dedicated Remote Bridge Subview (Share This Mac + Connect Remote Macs) ────────────────────
+function renderBridgeSubview(s) {
+  const bs = s.bridgeServer;
+  const hosts = s.pairedHosts || [];
+  const listening = Boolean(bs && bs.enabled && bs.listening);
+  const hasErr = Boolean(bs && bs.enabled && bs.error);
+  const dotCls = hasErr ? 'danger' : listening ? 'running' : '';
+  const statusText = hasErr
+    ? t('bridge.statusError', null, 'Error')
+    : listening
+      ? t('bridge.statusListening', null, 'Listening') + ' · :' + bs.port
+      : t('bridge.statusOff', null, 'Off');
+  const primaryUrl = bs && bs.lanUrls && bs.lanUrls[0] ? bs.lanUrls[0] : (bs && bs.address) || '';
+  const maskedToken = bs && bs.token
+    ? (bridgeTokenVisible ? bs.token : bs.token.slice(0, 6) + '••••••••••' + bs.token.slice(-4))
+    : '';
 
   return `
-    <section class="section">
-      <div class="eyebrow-row">
-        <span class="eyebrow">${esc(t('section.activeRuns', null, 'Active Runs'))} <span class="eyebrow-count">${s.otherRuns.length}</span></span>
+    <div class="stack view-anim">
+      <div class="topbar">
+        <div style="display:inline-flex;align-items:center;gap:6px;min-width:0">
+          <button type="button" class="topbar-back" data-act="close-bridge-view">
+            ${ICO.chevLeft}
+            <span>${esc(t('nav.back', null, 'Back'))}</span>
+          </button>
+          <span class="topbar-title">${esc(t('bridge.title', null, 'Remote Bridge'))}</span>
+        </div>
+        <button type="button" class="icon-btn ghost${bridgeRefreshing ? ' is-spinning' : ''}" data-act="refresh-bridge" title="${esc(t('bridge.refreshTip', null, 'Refresh hosts'))}" ${busy || bridgeRefreshing ? 'disabled' : ''}>${ICO.refresh}</button>
       </div>
-      ${cards}
-    </section>
+
+      ${bs ? `
+        <section class="section">
+          <div class="eyebrow-row"><span class="eyebrow">${esc(t('bridge.shareTitle', null, 'Share This Mac'))}</span></div>
+          <div class="card">
+            <div class="share-head">
+              <div class="share-meta">
+                <span class="share-title">${esc(t('bridge.shareToggleTitle', null, 'Allow remote builds & previews'))}</span>
+                <span class="share-sub">
+                  <span class="status-dot ${dotCls}"></span>
+                  <span>${esc(statusText)}</span>
+                </span>
+              </div>
+              <button type="button" class="switch" role="switch" aria-checked="${bs.enabled ? 'true' : 'false'}" aria-label="${esc(t('bridge.shareToggleTitle', null, 'Allow remote builds & previews'))}" data-act="toggle-bridge-server" data-enable="${bs.enabled ? '0' : '1'}" ${busy ? 'disabled' : ''}></button>
+            </div>
+            ${bs.enabled ? `
+              <div class="hairline"></div>
+              ${bs.error ? `<div class="err-text" style="margin-bottom:8px">${esc(bs.error)}</div>` : ''}
+              <div style="display:flex;flex-direction:column;gap:10px">
+                ${primaryUrl ? `
+                  <div class="kv-row">
+                    <span class="kv-key">${esc(t('bridge.address', null, 'Address'))}</span>
+                    <button type="button" class="copy-pill${bridgeAddrCopied ? ' ok' : ''}" data-act="copy-bridge-url" title="${esc(t('bridge.clickToCopy', null, 'Click to copy'))}">
+                      <span class="copy-pill-text">${esc(bridgeAddrCopied ? t('bridge.copied', null, 'Copied') : primaryUrl)}</span>
+                    </button>
+                  </div>
+                ` : ''}
+                ${bs.token ? `
+                  <div class="field">
+                    <label class="field-label">${esc(t('bridge.token', null, 'Token'))}</label>
+                    <div class="secret-field">
+                      <span class="secret-val">${esc(maskedToken)}</span>
+                      <button type="button" class="secret-ico" data-act="toggle-bridge-token" title="${esc(bridgeTokenVisible ? t('bridge.hide', null, 'Hide') : t('bridge.show', null, 'Show'))}" aria-label="${esc(bridgeTokenVisible ? t('bridge.hide', null, 'Hide') : t('bridge.show', null, 'Show'))}">${bridgeTokenVisible ? ICO.eyeOff : ICO.eye}</button>
+                      <button type="button" class="secret-ico${bridgeCopied ? ' ok' : ''}" data-act="copy-bridge-token" title="${esc(bridgeCopied ? t('bridge.copied', null, 'Copied') : t('bridge.copy', null, 'Copy'))}" aria-label="${esc(t('bridge.copy', null, 'Copy'))}">${bridgeCopied ? ICO.check : ICO.copy}</button>
+                    </div>
+                  </div>
+                ` : ''}
+              </div>
+            ` : `
+              <div class="hint-text" style="margin-top:10px">${esc(t('bridge.localHint', null, 'Enable to let another paired Orca Mac build and preview devices on this Mac.'))}</div>
+            `}
+          </div>
+        </section>
+      ` : ''}
+
+      <section class="section">
+        <div class="eyebrow-row">
+          <span class="eyebrow">${esc(t('bridge.connectTitle', null, 'Connect Remote Macs'))}${hosts.length ? ` <span class="eyebrow-count">${hosts.length}</span>` : ''}</span>
+        </div>
+        ${hosts.length > 0 ? `
+          <div class="list-frame">
+            ${hosts.map((h) => {
+              const isBusy = busy === 'setup:' + h.id;
+              const statusLabel = h.configured ? t('bridge.configured', null, 'Configured') : t('bridge.notConfigured', null, 'Not configured');
+              const sub = h.host && h.host !== h.name ? h.host + ' · ' + statusLabel : statusLabel;
+              const isManual = Boolean(manualHostOpen[h.id]);
+              const draft = manualHostDrafts[h.id] || { token: '', override: '' };
+              const urlHint = h.isRelay ? t('remote.requiredForRelay', null, 'required for Relay') : t('remote.optional', null, 'optional');
+              const ph = h.isRelay ? 'https://your-mac.ts.net or http://100.x.y.z:47821' : 'http://' + (h.host || h.name) + ':47821';
+              return `
+                <div class="host-entry">
+                  <div class="host-row">
+                    <div class="host-left">
+                      <span class="status-dot ${h.configured ? 'running' : 'warn'}"></span>
+                      <div class="host-meta">
+                        <span class="host-name">${esc(h.name)}</span>
+                        <span class="host-sub">${esc(sub)}</span>
+                      </div>
+                    </div>
+                    <div class="host-actions">
+                      <button type="button" class="btn-xs btn-secondary" data-act="auto-setup-host" data-env-id="${esc(h.id)}" data-env-name="${esc(h.name)}" ${busy ? 'disabled' : ''}>${esc(isBusy ? t('remote.settingUp', null, 'Setting up…') : h.configured ? t('bridge.resync', null, 'Re-sync') : t('remote.setupOne', null, 'Set up'))}</button>
+                      <button type="button" class="icon-btn ghost" data-act="toggle-host-manual" data-env-id="${esc(h.id)}" title="${esc(t('bridge.manualConfigTip', null, 'Manual token or URL'))}" aria-expanded="${isManual ? 'true' : 'false'}">${ICO.dots}</button>
+                    </div>
+                  </div>
+                  ${renderSetupFeedback(h.id)}
+                  ${isManual ? `
+                    <div class="host-manual">
+                      <div class="field">
+                        <label class="field-label">${esc(t('remote.bridgeToken', null, 'Bridge Token'))}</label>
+                        <input type="password" data-host-field="token" data-env-id="${esc(h.id)}" placeholder="${esc(t('remote.pasteTokenPlaceholder', { name: h.name }, 'Paste token from ' + h.name))}" value="${esc(draft.token)}" />
+                      </div>
+                      <div class="field">
+                        <label class="field-label">${esc(t('remote.urlOrSsh', { hint: urlHint }, 'Bridge URL or SSH Target (' + urlHint + ')'))}</label>
+                        <input type="text" data-host-field="override" data-env-id="${esc(h.id)}" placeholder="${esc(ph)}" value="${esc(draft.override)}" />
+                      </div>
+                      <div class="actions-row">
+                        <button type="button" class="btn-xs btn-primary" data-act="save-host-manual" data-env-id="${esc(h.id)}" ${busy ? 'disabled' : ''}>${esc(t('remote.saveConnect', null, 'Save & Connect'))}</button>
+                      </div>
+                    </div>
+                  ` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : `
+          <div class="list-frame"><div class="device-pop-empty">${esc(t('bridge.noPairedMacs', null, 'No paired remote Macs found in Orca.'))}</div></div>
+        `}
+      </section>
+    </div>
+  `;
+}
+
+// ── Launch Card (~166px idle, zero KV rows, anchored device popover, strict single CTA) ───────
+function renderTargetMenu(s) {
+  const platform = platformOf(s);
+  const samePlatProjs = s.projects.filter((p) => p.platform === platform);
+  const currentTarget = s.config.scheme || defaultMobileScheme();
+  const all = schemes || (s.config.scheme ? [s.config.scheme] : []);
+  const rawApps = appSchemes.length > 0 ? appSchemes : all;
+  const apps = [...rawApps].sort((a, b) => Number(isMacScheme(a)) - Number(isMacScheme(b)));
+  const others = all.filter((sc) => !apps.includes(sc));
+  const shown = showAllSchemes ? [...apps, ...others] : apps;
+  const targetHeading = platform === 'android' ? t('target.modules', null, 'Modules') : t('target.targets', null, 'Targets');
+
+  return `
+    <div class="target-menu" role="listbox" aria-label="${esc(targetHeading)}">
+      ${samePlatProjs.length > 1 ? `
+        <div class="target-menu-head">
+          <span class="target-menu-title">${esc(t('target.projects', null, 'Projects'))} · ${samePlatProjs.length}</span>
+        </div>
+        <div class="target-menu-list" style="max-height:110px">
+          ${samePlatProjs.map((p) => {
+            const sel = p.path === s.config.project;
+            return `
+              <button type="button" class="target-opt${sel ? ' selected' : ''}" role="option" aria-selected="${sel ? 'true' : 'false'}" data-act="pick-project" data-project="${esc(p.path)}" ${busy ? 'disabled' : ''}>
+                <span class="target-opt-left">
+                  <span class="target-opt-ico">${ICO.folder}</span>
+                  <span class="target-opt-text"><span class="target-opt-name">${esc(p.label)}</span></span>
+                </span>
+                ${sel ? `<span class="target-opt-check">${ICO.check}</span>` : ''}
+              </button>
+            `;
+          }).join('')}
+        </div>
+        <div class="target-menu-sep"></div>
+      ` : ''}
+      <div class="target-menu-head">
+        <span class="target-menu-title">${esc(targetHeading)} · ${apps.length}</span>
+        <button type="button" class="target-menu-refresh${schemesLoading ? ' is-spinning' : ''}" data-act="reload-schemes" title="${esc(t('target.reloadTip', null, 'Reload targets'))}" ${busy || schemesLoading ? 'disabled' : ''}>${ICO.refresh}</button>
+      </div>
+      ${schemesError ? `<div class="err-text" style="color:var(--warn);padding:4px 8px">${esc(schemesError)}</div>` : ''}
+      ${schemes === null ? `<div class="target-menu-empty">${esc(t('target.loading', null, 'Loading targets…'))}</div>` : shown.length > 0 ? `
+        <div class="target-menu-list">
+          ${shown.map((sc) => {
+            const sel = sc === currentTarget;
+            const isApp = appSchemes.includes(sc);
+            const label = targetLabel(s, sc);
+            return `
+              <button type="button" class="target-opt${sel ? ' selected' : ''}" role="option" aria-selected="${sel ? 'true' : 'false'}" data-act="pick-target" data-scheme="${esc(sc)}" ${busy ? 'disabled' : ''}>
+                <span class="target-opt-left">
+                  <span class="target-opt-ico">${schemeIcon(sc, platform)}</span>
+                  <span class="target-opt-text">
+                    <span class="target-opt-name">${esc(label)}</span>
+                    <span class="target-opt-desc">${esc(schemeKindLabel(sc, platform, isApp))}</span>
+                  </span>
+                </span>
+                ${sel ? `<span class="target-opt-check">${ICO.check}</span>` : ''}
+              </button>
+            `;
+          }).join('')}
+        </div>
+      ` : `<div class="target-menu-empty">${esc(t('target.none', null, 'No targets found in this project.'))}</div>`}
+      ${others.length > 0 ? `
+        <div class="target-menu-sep"></div>
+        <button type="button" class="target-menu-foot" data-act="toggle-all-schemes">${esc(showAllSchemes ? t('target.hideLibraries', null, 'Hide library schemes') : others.length === 1 ? t('target.showOtherOne', null, 'Show 1 other scheme') : t('target.showOtherMany', { count: others.length }, 'Show ' + others.length + ' other schemes'))}</button>
+      ` : ''}
+    </div>
+  `;
+}
+
+function renderDevicePopover(s) {
+  if (!pickerOpen) return '';
+  const platform = platformOf(s);
+  const targetScheme = s.config.scheme || defaultMobileScheme();
+  const wantTv = platform === 'ios' && !isMacScheme(targetScheme) && inferOsFamily(targetScheme) === 'tvos';
+  const allPlat = (devices || []).filter((d) => d.platform === platform);
+  const familyMatched = platform === 'ios' && !showAllDevices
+    ? allPlat.filter((d) => (d.osFamily || 'ios') === (wantTv ? 'tvos' : 'ios'))
+    : allPlat;
+  const hiddenCount = allPlat.length - familyMatched.length;
+  const all = familyMatched.length > 0 ? familyMatched : allPlat;
+  const sortLiveFirst = (arr) => [...arr].sort((a, b) => {
+    const ra = a.state === 'booted' || a.state === 'connected' ? 0 : 1;
+    const rb = b.state === 'booted' || b.state === 'connected' ? 0 : 1;
+    return ra - rb;
+  });
+  const sims = sortLiveFirst(all.filter((d) => d.kind === 'simulator'));
+  const phys = sortLiveFirst(all.filter((d) => d.kind === 'device'));
+  const shown = destTab === 'devices' ? phys : sims;
+  const chosenUdid = s.config.destination && s.config.destination.udid;
+  const wtSimName = s.workspace ? s.workspace.name + (wantTv ? ' Apple TV' : ' iPhone') : '';
+  const canMakeWtSim = platform === 'ios' && !isMacScheme(targetScheme) && destTab === 'simulators' && sims.length > 0 && !sims.some((d) => d.name === wtSimName);
+  const simTabLabel = platform === 'android'
+    ? t('picker.emulators', null, 'Emulators')
+    : wantTv
+      ? t('picker.tvosSimulators', null, 'tvOS Simulators')
+      : t('picker.simulators', null, 'Simulators');
+
+  return `
+    <div class="device-popover" role="dialog" aria-label="${esc(t('kv.device', null, 'Device'))}">
+      <div class="device-pop-head">
+        <div class="seg-track" role="tablist">
+          <button type="button" class="seg-btn${destTab === 'simulators' ? ' active' : ''}" data-act="tab" data-tab="simulators">${esc(simTabLabel)}<span class="seg-count">${sims.length}</span></button>
+          <button type="button" class="seg-btn${destTab === 'devices' ? ' active' : ''}" data-act="tab" data-tab="devices">${esc(t('picker.devices', null, 'Devices'))}<span class="seg-count">${phys.length}</span></button>
+        </div>
+        <div style="display:inline-flex;align-items:center;gap:2px">
+          ${platform === 'ios' && (hiddenCount > 0 || showAllDevices) ? `<button type="button" class="link-btn" data-act="toggle-all-devices">${esc(showAllDevices ? (wantTv ? t('picker.tvosOnly', null, 'tvOS only') : t('picker.iosOnly', null, 'iOS only')) : t('picker.allCount', { count: allPlat.length }, 'All (' + allPlat.length + ')'))}</button>` : ''}
+          <button type="button" class="icon-btn ghost${devicesLoading ? ' is-spinning' : ''}" data-act="refresh-devices" title="${esc(t('picker.refreshTip', null, 'Refresh devices'))}" ${busy || devicesLoading ? 'disabled' : ''}>${ICO.refresh}</button>
+        </div>
+      </div>
+
+      ${devicesError ? `<div class="err-text" style="color:var(--warn)">${esc(devicesError)}</div>` : ''}
+
+      ${devices === null ? `<div class="device-pop-empty">${esc(t('target.loading', null, 'Loading…'))}</div>` : shown.length > 0 ? `
+        <div class="device-pop-list">
+          ${shown.map((d) => {
+            const sel = chosenUdid === d.udid;
+            const liveDot = d.state === 'booted' || d.state === 'connected';
+            const unavail = d.kind === 'device' && d.state === 'unavailable';
+            const warnReason = unavail && d.unavailableReason && d.unavailableReason !== 'Offline';
+            return `
+              <button type="button" class="list-row${sel ? ' selected' : ''}${unavail ? ' is-unavailable' : ''}" data-act="pick-device" data-udid="${esc(d.udid)}" ${busy || (unavail && !sel) ? 'disabled' : ''}>
+                <span class="list-row-left">
+                  <span class="icon-tile sm">${deviceSvg(d.name, d.platform, d.osFamily, d.deviceType)}</span>
+                  <span class="list-row-text">
+                    <span class="list-row-title">${esc(d.name)}</span>
+                    <span class="list-row-desc${warnReason ? ' is-warn' : ''}">${esc(deviceSubline(d))}</span>
+                  </span>
+                </span>
+                <span class="list-row-right">
+                  ${liveDot ? '<span class="status-dot running"></span>' : ''}
+                  ${sel ? ICO.check : ''}
+                </span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      ` : `
+        <div class="device-pop-empty">${esc(destTab === 'devices' ? (platform === 'android' ? t('picker.emptyAndroidDevices', null, 'Connect a phone via USB debugging or Wi-Fi.') : t('picker.emptyIosDevices', null, 'Connect an iPhone or Apple TV by cable or Wi-Fi in Xcode.')) : t('picker.emptySimulators', null, 'No available simulators found.'))}</div>
+      `}
+
+      ${canMakeWtSim ? `
+        <div class="target-menu-sep" style="margin:0 4px"></div>
+        <button type="button" class="device-pop-foot" data-act="create-wt-sim" ${busy ? 'disabled' : ''}>${ICO.plus}<span>${esc(t('picker.createWtSim', null, 'Simulator for this worktree'))}</span></button>
+      ` : ''}
+    </div>
   `;
 }
 
@@ -1511,11 +1727,12 @@ function renderLaunchCard(s) {
   const isErr = run.phase === 'failed' || run.phase === 'crashed';
   const platform = platformOf(s);
   const platforms = Array.from(new Set(s.projects.map((p) => p.platform)));
+  const samePlatProjs = s.projects.filter((p) => p.platform === platform);
   const proj = s.projects.find((p) => p.path === s.config.project) || s.projects[0];
   const projBase = proj ? proj.label.split('/').pop().replace(/\.(xcworkspace|xcodeproj)$/, '') : 'App';
   const target = s.config.scheme || defaultMobileScheme();
   const title = target ? targetLabel(s, target) : (proj && proj.name) || projBase;
-  const canSwitchTarget = (appSchemes && appSchemes.length > 1) || (schemes && schemes.length > 1);
+  const canSwitchTarget = (appSchemes && appSchemes.length > 1) || (schemes && schemes.length > 1) || samePlatProjs.length > 1;
   const targetOsTag = platform === 'android'
     ? ''
     : isMacScheme(target)
@@ -1539,17 +1756,17 @@ function renderLaunchCard(s) {
   const dur = run.phase === 'running' && run.startedAt ? formatDuration(run.startedAt) : '';
   const prog = active ? progressOf(run) : 0;
   const env = s.workspace && s.workspace.environment;
-  const via = s.transport === 'bridge' ? 'Bridge' : s.transport === 'ssh' ? 'SSH' : '';
   const previewTarget = supportsPreview(dest) ? dest : (!dest ? (devices || []).find((d) => d.platform === platform && supportsPreview(d)) : null);
   const canPrev = Boolean(previewTarget);
   const cfgs = availableConfigs(s);
   const curCfg = s.config.configuration || (platform === 'android' ? 'debug' : 'Debug');
   const isRel = isReleaseConfig(curCfg);
+  const showFooter = canPrev || previewLink || (!env && s.canNavigate && run.terminalId && live) || run.phase === 'running';
 
   return `
     <div class="card is-launch${isErr ? ' is-danger' : ''}">
       ${platforms.length > 1 ? `
-        <div style="margin-bottom:14px">
+        <div style="margin-bottom:12px">
           <div class="seg-track">
             ${platforms.map((p) => `<button type="button" class="seg-btn${p === platform ? ' active' : ''}" data-act="set-platform" data-platform="${p}" ${busy || p === platform ? 'disabled' : ''}>${p === 'ios' ? 'iOS' : 'Android'}</button>`).join('')}
           </div>
@@ -1558,7 +1775,7 @@ function renderLaunchCard(s) {
 
       <div class="card-head">
         <div class="identity">
-          ${renderAvatar((proj && proj.icon) || run.appIcon, icon, title)}
+          ${renderAvatar((proj && proj.icon) || run.appIcon, icon, title, false)}
           <div class="title-line">
             ${canSwitchTarget ? `
               <div class="target-wrap">
@@ -1599,7 +1816,7 @@ function renderLaunchCard(s) {
       </div>
 
       <div class="launch-controls">
-        <button type="button" class="dest-chip${pickerOpen ? ' open' : ''}" data-act="toggle-picker">
+        <button type="button" class="dest-chip${pickerOpen ? ' open' : ''}" data-act="toggle-picker" aria-haspopup="dialog" aria-expanded="${pickerOpen ? 'true' : 'false'}">
           <span class="dest-chip-left">
             <span class="dest-chip-name">${esc(shortDest)}</span>
             ${destHint ? `<span class="dest-chip-sub">${esc(destHint)}</span>` : ''}
@@ -1607,11 +1824,12 @@ function renderLaunchCard(s) {
           ${ICO.chevron}
         </button>
         ${live ? `
-          <button type="button" class="icon-btn primary run-icon-btn" data-act="run" title="${esc(t('btn.relaunch', null, 'Relaunch (⌥⌘R)'))}" ${busy ? 'disabled' : ''}>${ICO.refresh}</button>
+          <button type="button" class="icon-btn run-icon-btn" data-act="run" title="${esc(t('btn.relaunch', null, 'Relaunch (⌥⌘R)'))}" ${busy || active ? 'disabled' : ''}>${ICO.refresh}</button>
           <button type="button" class="icon-btn danger run-icon-btn" data-act="stop" title="${esc(t('btn.stop', null, 'Stop'))}" ${busy ? 'disabled' : ''}>${ICO.stop}</button>
         ` : `
-          <button type="button" class="btn ${run.phase === 'failed' || run.phase === 'crashed' ? 'btn-secondary' : 'btn-primary'} run-btn" data-act="run" ${busy ? 'disabled' : ''}>${ICO.play}<span>${esc(t('btn.run', null, 'Run'))}</span><span class="kbd">⌥⌘R</span></button>
+          <button type="button" class="btn ${isErr ? 'btn-secondary' : 'btn-primary'} run-btn" data-act="run" ${busy ? 'disabled' : ''}>${ICO.play}<span>${esc(t('btn.run', null, 'Run'))}</span><span class="kbd">⌥⌘R</span></button>
         `}
+        ${renderDevicePopover(s)}
       </div>
 
       ${active ? `
@@ -1622,19 +1840,13 @@ function renderLaunchCard(s) {
           </div>
           <div class="progress-track"><div class="progress-fill" data-prog-bar="main" style="width:${prog}%"></div></div>
         </div>
-        ${renderLiveLogBox(wsKey(s.workspace), run.liveLog, '')}
+        ${renderLiveLogBox(wsKey(s.workspace), run.liveLog)}
       ` : ''}
 
-      <div class="kv-list">
-        <div class="kv-row"><span class="kv-key">${esc(t('kv.worktree', null, 'Worktree'))}</span><span class="kv-val mono">${esc((s.workspace && (s.workspace.branch || s.workspace.name)) || '')}</span></div>
-        ${env ? `<div class="kv-row"><span class="kv-key">${esc(t('kv.host', null, 'Host'))}</span><span class="kv-val">${esc(via ? env.name + ' · ' + via : env.name)}</span></div>` : ''}
-      </div>
-
       ${!active && run.phase === 'running' ? renderInlineLogPanel(wsKey(s.workspace), s.workspace.path, 'out') : ''}
+      ${previewNotice ? `<div class="err-text" style="margin-top:10px;color:var(--warn)">${esc(previewNotice)}</div>` : ''}
 
-      ${previewNotice ? `<div class="err-text" style="margin-top:12px;color:var(--warn)">${esc(previewNotice)}</div>` : ''}
-
-      ${canPrev || previewLink || (!env && s.canNavigate && run.terminalId && live) || run.phase === 'running' ? `
+      ${showFooter ? `
         <div class="hairline"></div>
         <div class="actions-row">
           ${canPrev ? `<button type="button" class="btn ${run.phase === 'running' ? 'btn-primary' : 'btn-secondary'}" data-act="open-preview" data-udid="${esc(previewTarget.udid)}" ${busy ? 'disabled' : ''}>${ICO.preview}<span>${esc(t('btn.preview', null, 'Preview'))}</span></button>` : ''}
@@ -1647,181 +1859,95 @@ function renderLaunchCard(s) {
   `;
 }
 
-function renderTargetMenu(s) {
-  const platform = platformOf(s);
-  const currentTarget = s.config.scheme || defaultMobileScheme();
-  const all = schemes || (s.config.scheme ? [s.config.scheme] : []);
-  const rawApps = appSchemes.length > 0 ? appSchemes : all;
-  const apps = [...rawApps].sort((a, b) => Number(isMacScheme(a)) - Number(isMacScheme(b)));
-  const others = all.filter((sc) => !apps.includes(sc));
-  const shown = showAllSchemes ? [...apps, ...others] : apps;
+// ── Compact Active Runs List (~54px per row, zero duplicate KV tables) ────────────────────────
+function renderOtherRuns(s, standalone) {
+  if (!s.otherRuns || s.otherRuns.length === 0) return '';
+  const rows = s.otherRuns.map((other, idx) => {
+    const ws = other.workspace;
+    const r = other.run;
+    const active = isActivePhase(r.phase);
+    const live = active || r.phase === 'running';
+    const isErr = r.phase === 'failed' || r.phase === 'crashed';
+    const icon = deviceSvg(r.destinationName, r.platform || 'ios', r.destinationOsFamily);
+    const canPrev = Boolean(r.destinationUdid && r.destinationKind && r.platform && supportsPreview({ platform: r.platform, kind: r.destinationKind, osFamily: r.destinationOsFamily }));
+    const dur = r.phase === 'running' && r.startedAt ? formatDuration(r.startedAt) : '';
+    const prog = active ? progressOf(r) : 0;
+    const key = wsKey(ws);
+    const isRemote = Boolean(ws.environment);
+    const canJump = !isRemote && s.canNavigate;
+    const errPrimary = r.errors && r.errors[0] ? r.errors[0] : (r.message || t('alert.buildFailed', null, 'Build failed'));
+    const errShort = shortenPaths(r.phase === 'crashed' ? (r.crashTitle || phaseLabel('crashed')) : errPrimary, ws.path);
+    const hasLog = Boolean(r.phase === 'crashed' ? r.crashPath : r.logPath);
+    const aiBusy = busy === 'ai:' + key;
+    const logPanelOpen = Boolean(inlineLogs[key] && inlineLogs[key].open);
+    const subParts = [r.destinationName, ws.branch || ws.name, ws.environment && ws.environment.name].filter(Boolean);
+    const statusTail = active ? `${prog}%` : dur || phaseLabel(r.phase);
 
-  const targetHeading = platform === 'android' ? t('target.modules', null, 'Modules') : t('target.targets', null, 'Targets');
-  return `
-    <div class="target-menu" role="listbox" aria-label="${esc(targetHeading)}">
-      <div class="target-menu-head">
-        <span class="target-menu-title">${esc(targetHeading)} · ${apps.length}</span>
-        <button type="button" class="target-menu-refresh" data-act="reload-schemes" title="${esc(t('target.reloadTip', null, 'Reload targets'))}" ${busy ? 'disabled' : ''}>${ICO.refresh}</button>
-      </div>
-      ${schemesError ? `<div class="err-text" style="color:var(--warn);padding:4px 8px">${esc(schemesError)}</div>` : ''}
-      ${schemes === null ? `<div class="target-menu-empty">${esc(t('target.loading', null, 'Loading targets…'))}</div>` : shown.length > 0 ? `
-        <div class="target-menu-list">
-          ${shown.map((sc) => {
-            const sel = sc === currentTarget;
-            const isApp = appSchemes.includes(sc);
-            const label = targetLabel(s, sc);
-            return `
-              <button type="button" class="target-opt${sel ? ' selected' : ''}" role="option" aria-selected="${sel ? 'true' : 'false'}" data-act="pick-target" data-scheme="${esc(sc)}" ${busy ? 'disabled' : ''}>
-                <span class="target-opt-left">
-                  <span class="target-opt-ico">${schemeIcon(sc, platform)}</span>
-                  <span class="target-opt-text">
-                    <span class="target-opt-name">${esc(label)}</span>
-                    <span class="target-opt-desc">${esc(schemeKindLabel(sc, platform, isApp))}</span>
+    return `
+      <div class="run-item">
+        <div class="run-item-top">
+          ${canJump ? `
+            <button type="button" class="run-item-main" data-act="other-ws" data-idx="${idx}" title="${esc(ws.name)}" ${busy ? 'disabled' : ''}>
+              ${renderAvatar(r.appIcon, icon, r.scheme || ws.name, true)}
+              <span class="run-item-text">
+                <span class="run-item-head">
+                  <span class="run-item-name">${esc(r.scheme || ws.name)}</span>
+                  <span class="run-item-status">
+                    <span class="status-dot ${dotClass(r.phase)}"></span>
+                    <span${dur ? ` data-dur="${r.startedAt}"` : active ? ` data-prog-meta="other:${idx}"` : ''}>${esc(statusTail)}</span>
                   </span>
                 </span>
-                ${sel ? `<span class="target-opt-check">${ICO.check}</span>` : ''}
-              </button>
-            `;
-          }).join('')}
+                <span class="run-item-sub">${esc(subParts.join(' · '))}</span>
+              </span>
+            </button>
+          ` : `
+            <div class="run-item-main">
+              ${renderAvatar(r.appIcon, icon, r.scheme || ws.name, true)}
+              <div class="run-item-text">
+                <div class="run-item-head">
+                  <span class="run-item-name">${esc(r.scheme || ws.name)}</span>
+                  <span class="run-item-status">
+                    <span class="status-dot ${dotClass(r.phase)}"></span>
+                    <span${dur ? ` data-dur="${r.startedAt}"` : active ? ` data-prog-meta="other:${idx}"` : ''}>${esc(statusTail)}</span>
+                  </span>
+                </div>
+                <div class="run-item-sub">${esc(subParts.join(' · '))}</div>
+              </div>
+            </div>
+          `}
+          <div class="run-item-actions">
+            ${isErr ? `
+              <button type="button" class="btn-xs ${standalone && idx === 0 ? 'btn-primary' : 'btn-secondary'}" data-act="other-ai-fix" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.sparkle}<span>${esc(aiBusy ? t('btn.sending', null, 'Sending…') : t('btn.fixShort', null, 'Fix'))}</span></button>
+              ${hasLog ? `<button type="button" class="icon-btn ghost" data-act="other-open-log" data-idx="${idx}" title="${esc(r.phase === 'crashed' ? t('btn.crashReport', null, 'Crash report') : t('btn.openLog', null, 'Open log'))}" ${busy ? 'disabled' : ''}>${ICO.doc}</button>` : ''}
+            ` : `
+              ${canPrev ? (standalone
+                ? `<button type="button" class="btn-xs btn-secondary" data-act="other-preview" data-idx="${idx}" ${busy ? 'disabled' : ''}>${ICO.preview}<span>${esc(t('btn.preview', null, 'Preview'))}</span></button>`
+                : `<button type="button" class="icon-btn ghost" data-act="other-preview" data-idx="${idx}" title="${esc(t('btn.preview', null, 'Preview'))}" ${busy ? 'disabled' : ''}>${ICO.preview}</button>`
+              ) : ''}
+              ${!active ? `<button type="button" class="icon-btn ghost" data-act="other-logs" data-idx="${idx}" title="${esc(logPanelOpen ? t('btn.hideLogs', null, 'Hide logs') : t('btn.logs', null, 'Logs'))}" ${busy ? 'disabled' : ''}>${ICO.terminal}</button>` : ''}
+              ${live ? `<button type="button" class="icon-btn ghost danger" data-act="other-stop" data-idx="${idx}" title="${esc(t('btn.stop', null, 'Stop'))}" ${busy ? 'disabled' : ''}>${ICO.stop}</button>` : ''}
+            `}
+          </div>
         </div>
-      ` : `<div class="target-menu-empty">${esc(t('target.none', null, 'No targets found in this project.'))}</div>`}
-      ${others.length > 0 ? `
-        <div class="target-menu-sep"></div>
-        <button type="button" class="target-menu-foot" data-act="toggle-all-schemes">${esc(showAllSchemes ? t('target.hideLibraries', null, 'Hide library schemes') : others.length === 1 ? t('target.showOtherOne', null, 'Show 1 other scheme') : t('target.showOtherMany', { count: others.length }, 'Show ' + others.length + ' other schemes'))}</button>
-      ` : ''}
-    </div>
-  `;
-}
+        ${active ? `<div class="progress-track thin"><div class="progress-fill" data-prog-bar="other:${idx}" style="width:${prog}%"></div></div>` : ''}
+        ${isErr ? `<div class="run-item-err" title="${esc(errShort)}">${esc(errShort)}</div>` : ''}
+        ${!active ? renderInlineLogPanel(key, ws.path, isErr ? 'build' : 'out') : ''}
+        ${aiFeedback[key] ? renderAiFeedback(key) : ''}
+      </div>
+    `;
+  }).join('');
 
-function renderPicker(s) {
-  if (!pickerOpen) return '';
-  const platform = platformOf(s);
-  const targetScheme = s.config.scheme || defaultMobileScheme();
-  const wantTv = platform === 'ios' && !isMacScheme(targetScheme) && inferOsFamily(targetScheme) === 'tvos';
-  const allPlat = (devices || []).filter((d) => d.platform === platform);
-  const familyMatched = platform === 'ios' && !showAllDevices
-    ? allPlat.filter((d) => (d.osFamily || 'ios') === (wantTv ? 'tvos' : 'ios'))
-    : allPlat;
-  const hiddenCount = allPlat.length - familyMatched.length;
-  const all = familyMatched.length > 0 ? familyMatched : allPlat;
-  const sims = all.filter((d) => d.kind === 'simulator');
-  const phys = all.filter((d) => d.kind === 'device');
-  const shown = destTab === 'devices' ? phys : sims;
-  const chosenUdid = s.config.destination && s.config.destination.udid;
-  const wtSimName = s.workspace ? s.workspace.name + (wantTv ? ' Apple TV' : ' iPhone') : '';
-  const canMakeWtSim = platform === 'ios' && !isMacScheme(targetScheme) && destTab === 'simulators' && sims.length > 0 && !sims.some((d) => d.name === wtSimName);
-
-  const simTabLabel = platform === 'android'
-    ? t('picker.emulators', null, 'Emulators')
-    : wantTv
-      ? t('picker.tvosSimulators', null, 'tvOS Simulators')
-      : t('picker.simulators', null, 'Simulators');
   return `
     <section class="section">
-      <div class="seg-row">
-        <div class="seg-track" role="tablist">
-          <button type="button" class="seg-btn${destTab === 'simulators' ? ' active' : ''}" data-act="tab" data-tab="simulators">${esc(simTabLabel)}<span class="seg-count">${sims.length}</span></button>
-          <button type="button" class="seg-btn${destTab === 'devices' ? ' active' : ''}" data-act="tab" data-tab="devices">${esc(t('picker.devices', null, 'Devices'))}<span class="seg-count">${phys.length}</span></button>
-        </div>
-        <div style="display:inline-flex;align-items:center;gap:4px">
-          ${platform === 'ios' && (hiddenCount > 0 || showAllDevices) ? `<button type="button" class="link-btn" data-act="toggle-all-devices">${esc(showAllDevices ? (wantTv ? t('picker.tvosOnly', null, 'tvOS only') : t('picker.iosOnly', null, 'iOS only')) : t('picker.allCount', { count: allPlat.length }, 'All (' + allPlat.length + ')'))}</button>` : ''}
-          <button type="button" class="icon-btn ghost${devicesLoading ? ' is-spinning' : ''}" data-act="refresh-devices" title="${esc(t('picker.refreshTip', null, 'Refresh devices'))}" ${busy || devicesLoading ? 'disabled' : ''}>${ICO.refresh}</button>
-        </div>
+      <div class="eyebrow-row">
+        <span class="eyebrow">${esc(t('section.activeRuns', null, 'Active Runs'))} <span class="eyebrow-count">${s.otherRuns.length}</span></span>
       </div>
-
-      ${devicesError ? `<div class="err-text" style="color:var(--warn)">${esc(devicesError)}</div>` : ''}
-
-      ${devices === null ? `<div class="skel" style="height:88px;border-radius:12px"></div>` : shown.length > 0 ? `
-        <div class="list-frame">
-          ${shown.map((d) => {
-            const sel = chosenUdid === d.udid;
-            const liveDot = d.state === 'booted' || d.state === 'connected';
-            const unavail = d.kind === 'device' && d.state === 'unavailable';
-            const warnReason = unavail && d.unavailableReason && d.unavailableReason !== 'Offline';
-            return `
-              <button type="button" class="list-row${sel ? ' selected' : ''}${unavail ? ' is-unavailable' : ''}" data-act="pick-device" data-udid="${esc(d.udid)}" ${busy || (unavail && !sel) ? 'disabled' : ''}>
-                <span class="list-row-left">
-                  <span class="icon-tile">${deviceSvg(d.name, d.platform, d.osFamily, d.deviceType)}</span>
-                  <span class="list-row-text">
-                    <span class="list-row-title">${esc(d.name)}</span>
-                    <span class="list-row-desc${warnReason ? ' is-warn' : ''}">${esc(deviceSubline(d))}</span>
-                  </span>
-                </span>
-                <span class="list-row-right">
-                  ${liveDot ? '<span class="status-dot running"></span>' : ''}
-                  ${sel ? ICO.check : ''}
-                </span>
-              </button>
-            `;
-          }).join('')}
-        </div>
-      ` : `
-        <div class="footnote">${ICO.folder}<span>${esc(destTab === 'devices' ? (platform === 'android' ? t('picker.emptyAndroidDevices', null, 'Connect a phone via USB debugging or Wi-Fi.') : t('picker.emptyIosDevices', null, 'Connect an iPhone or Apple TV by cable or Wi-Fi in Xcode.')) : t('picker.emptySimulators', null, 'No available simulators found.'))}</span></div>
-      `}
-
-      ${canMakeWtSim ? `
-        <div>
-          <button type="button" class="btn btn-secondary" data-act="create-wt-sim" ${busy ? 'disabled' : ''}>${ICO.plus}<span>${esc(t('picker.createWtSim', null, 'Simulator for this worktree'))}</span></button>
-        </div>
-      ` : ''}
+      <div class="list-frame">${rows}</div>
     </section>
   `;
 }
 
-function renderBuildSettings(s) {
-  const android = platformOf(s) === 'android';
-  const auto = appSchemes[0] || (schemes && schemes[0]);
-  const summary = (s.config.scheme || (auto ? t('build.autoSuffix', { name: auto }, auto + ' (auto)') : t('build.auto', null, 'Auto'))) + ' · ' + s.config.configuration;
-  const schemeList = [...(schemes || (s.config.scheme ? [s.config.scheme] : []))].sort((a, b) => Number(appSchemes.includes(b)) - Number(appSchemes.includes(a)));
-  const cfgs = availableConfigs(s);
-
-  return `
-    <div class="disclosure${buildOpen ? ' open' : ''}">
-      <button type="button" class="disclosure-head" data-act="toggle-build">
-        <span class="disclosure-title">${esc(t('build.title', null, 'Build Settings'))}</span>
-        <span class="disclosure-summary">${esc(summary)}</span>
-        ${ICO.dchevron}
-      </button>
-      <div class="disclosure-body">
-        ${s.projects.length > 1 ? `
-          <div class="field">
-            <label class="field-label">${esc(t('build.project', null, 'Project'))}</label>
-            <div class="select-wrap">
-              <select data-act="change-project">
-                ${s.projects.map((p) => `<option value="${esc(p.path)}"${p.path === s.config.project ? ' selected' : ''}>${esc((p.platform === 'ios' ? 'iOS · ' : 'Android · ') + p.label)}</option>`).join('')}
-              </select>
-              ${ICO.schevron}
-            </div>
-          </div>
-        ` : ''}
-        <div class="field">
-          <label class="field-label">${esc(android ? t('build.module', null, 'Module') : t('build.scheme', null, 'Scheme'))}</label>
-          <div class="field-row">
-            <div class="select-wrap">
-              <select data-act="change-scheme" ${schemes === null ? 'disabled' : ''}>
-                <option value="">${esc(schemes === null ? t('build.reading', null, 'Reading…') : t('picker.automatic', null, 'Automatic'))}</option>
-                ${schemeList.map((sc) => `<option value="${esc(sc)}"${sc === s.config.scheme ? ' selected' : ''}>${esc(appSchemes.includes(sc) ? t('build.appTag', { name: sc }, sc + ' · app') : sc)}</option>`).join('')}
-              </select>
-              ${ICO.schevron}
-            </div>
-            <button type="button" class="icon-btn field-action${schemesLoading ? ' is-spinning' : ''}" data-act="reload-schemes" title="${esc(t('build.reloadSchemes', null, 'Reload schemes'))}" ${busy || schemesLoading ? 'disabled' : ''}>${ICO.refresh}</button>
-          </div>
-          ${schemesError ? `<div class="err-text" style="color:var(--warn)">${esc(schemesError)}</div>` : ''}
-        </div>
-        <div class="field">
-          <label class="field-label">${esc(android ? t('build.variant', null, 'Variant') : t('build.configuration', null, 'Configuration'))}</label>
-          <div class="select-wrap">
-            <select data-act="change-config">
-              ${cfgs.map((c) => `<option value="${esc(c)}"${c === s.config.configuration ? ' selected' : ''}>${esc(c)}</option>`).join('')}
-            </select>
-            ${ICO.schevron}
-          </div>
-        </div>
-      </div>
-    </div>
-  `;
-}
-
+// ── Alerts & Failures ─────────────────────────────────────────────────────────────────────────
 function renderAlerts(s) {
   const parts = [];
   const platform = platformOf(s);
@@ -1929,95 +2055,13 @@ function renderAlerts(s) {
   return parts.join('');
 }
 
-function renderSetupFeedback(envId) {
-  const fb = setupFeedback[envId];
-  if (!fb) return '';
-  const cls = fb.tone === 'err' ? ' err' : fb.tone === 'warn' ? ' warn' : '';
-  return `<div class="setup-feedback${cls}">${esc(fb.text)}</div>`;
-}
-
-async function runAutoSetup(envId, envName) {
-  const tag = 'setup:' + envId;
-  busy = tag;
-  delete setupFeedback[envId];
-  render();
-  try {
-    const res = await window.orca.plugin.request('remote.autoSetup', { envId }, { timeoutMs: 35000 });
-    if (res && res.state) receiveState(res.state);
-    if (res && res.ok) {
-      if (res.connected) {
-        setupFeedback[envId] = { tone: 'ok', text: t('remote.setupConnected', { name: envName }, 'Connected to ' + envName) };
-        void loadDevices();
-      } else {
-        setupFeedback[envId] = {
-          tone: 'warn',
-          text: t('remote.setupSavedNeedUrl', { name: envName }, 'Token saved for ' + envName + '. Add a Tailscale / HTTPS Bridge URL if connecting through Relay.')
-        };
-      }
-    } else {
-      const code = res && res.code;
-      const msg = code === 'not_installed'
-        ? t('remote.setupNotInstalled', { name: envName }, 'Install Angel MobileBridge on ' + envName + ' first, then click Set up again.')
-        : code === 'disabled'
-          ? t('remote.setupDisabled', { name: envName }, 'Enable Angel MobileBridge on ' + envName + ', then try again.')
-          : code === 'no_worktree'
-            ? t('remote.setupNoWorktree', { name: envName }, 'Open any worktree on ' + envName + ' first, or copy its token from Remote Bridge.')
-            : t('remote.setupFailed', { reason: (res && res.message) || 'Unknown error' }, 'Auto-setup failed: ' + ((res && res.message) || 'Unknown error'));
-      setupFeedback[envId] = { tone: code === 'not_installed' || code === 'disabled' || code === 'no_worktree' ? 'warn' : 'err', text: msg };
-    }
-  } catch (e) {
-    setupFeedback[envId] = { tone: 'err', text: t('remote.setupFailed', { reason: (e && e.message) || String(e) }, 'Auto-setup failed: ' + ((e && e.message) || String(e))) };
-  } finally {
-    busy = null;
-    render();
-  }
-}
-
-function renderPairedDiscovery(s) {
-  if (s.workspace && s.workspace.environment) return '';
-  const pending = (s.pairedHosts || []).filter((h) => !h.configured && !h.dismissed);
-  if (!pending.length) return '';
-  return `
-    <div class="card" style="gap:12px">
-      <div class="card-head">
-        <div class="identity">
-          <div class="icon-tile">${ICO.bridge}</div>
-          <div class="title-line">
-            <h2 class="card-title">${esc(t('remote.discoveredTitle', null, 'Paired remote Mac detected'))}</h2>
-          </div>
-        </div>
-      </div>
-      <div class="hint-text">${esc(t('remote.discoveredDesc', null, 'Configure Angel MobileBridge on this remote Mac to build and preview its apps directly here.'))}</div>
-      <div class="bridge-host-list">
-        ${pending.map((h) => {
-          const isBusy = busy === 'setup:' + h.id;
-          const sub = h.host && h.host !== h.name ? h.host : '';
-          return `
-            <div style="display:flex;flex-direction:column;gap:6px">
-              <div class="bridge-host-row">
-                <div class="bridge-host-meta">
-                  <span class="bridge-host-name">${esc(h.name)}</span>
-                  ${sub ? `<span class="bridge-host-sub">${esc(sub)}</span>` : ''}
-                </div>
-                <div style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0">
-                  <button type="button" class="btn-xs btn-primary" data-act="auto-setup-host" data-env-id="${esc(h.id)}" data-env-name="${esc(h.name)}" ${busy ? 'disabled' : ''}>${esc(isBusy ? t('remote.settingUp', null, 'Setting up…') : t('remote.setupOne', null, 'Set up'))}</button>
-                  <button type="button" class="btn-xs btn-ghost" data-act="dismiss-setup-host" data-env-id="${esc(h.id)}" ${busy ? 'disabled' : ''}>${esc(t('remote.notNow', null, 'Not now'))}</button>
-                </div>
-              </div>
-              ${renderSetupFeedback(h.id)}
-            </div>
-          `;
-        }).join('')}
-      </div>
-    </div>
-  `;
-}
-
+// ── Remote Connection Error (Progressive Disclosure: ~175px collapsed) ────────────────────────
 function renderRemoteSetup(s) {
   const env = s.workspace && s.workspace.environment;
   if (!env || !s.remoteError) return '';
   const host = env.host || env.name;
   const isRelay = /^(?:ws-?)?relay[.-]|\.relay\./i.test(host);
+  const showManual = isRelay || remoteManualOpen;
   const placeholder = isRelay ? 'https://your-mac.ts.net or http://100.x.y.z:47821' : 'http://' + host + ':47821';
   const setupBusy = busy === 'setup:' + env.id;
   const hasManualDraft = Boolean(tokenDraft.trim() || overrideDraft.trim());
@@ -2031,108 +2075,30 @@ function renderRemoteSetup(s) {
         <button type="button" class="btn btn-secondary" data-act="retry-remote" ${busy ? 'disabled' : ''}>${ICO.refresh}<span>${esc(t('remote.retry', null, 'Retry'))}</span></button>
       </div>
       ${renderSetupFeedback(env.id)}
-      <div class="hairline" style="margin:4px 0"></div>
-      <div class="field">
-        <label class="field-label">${esc(t('remote.bridgeToken', null, 'Bridge Token'))}</label>
-        <input id="inp-token" type="password" placeholder="${esc(t('remote.pasteTokenPlaceholder', { name: env.name }, 'Paste token from ' + env.name))}" value="${esc(tokenDraft)}" />
-      </div>
-      <div class="field">
-        <label class="field-label">${esc(t('remote.urlOrSsh', { hint: urlHint }, 'Bridge URL or SSH Target (' + urlHint + ')'))}</label>
-        <input id="inp-override" type="text" placeholder="${esc(placeholder)}" value="${esc(overrideDraft)}" />
-      </div>
-      <div class="actions-row">
-        <button type="button" class="btn ${hasManualDraft ? 'btn-primary' : 'btn-secondary'}" data-act="save-remote" ${busy ? 'disabled' : ''}>${esc(t('remote.saveConnect', null, 'Save & Connect'))}</button>
-      </div>
-      <div class="hint-text">${esc(t('remote.tokenHint', { name: env.name }, 'Or view the token on ' + env.name + ' in Angel MobileBridge → Remote Bridge.'))}</div>
-    </div>
-  `;
-}
-
-function renderRemoteBridgeCard(s) {
-  if (s.workspace && s.workspace.environment) return '';
-  const bs = s.bridgeServer;
-  const hosts = s.pairedHosts || [];
-  if (!bs && hosts.length === 0) return '';
-  const listening = Boolean(bs && bs.enabled && bs.listening);
-  const hasErr = Boolean(bs && bs.enabled && bs.error);
-  const dotCls = hasErr ? 'danger' : listening ? 'running' : '';
-  const summary = hasErr
-    ? t('bridge.statusError', null, 'Error')
-    : listening
-      ? t('bridge.statusListening', null, 'Listening') + ' · :' + bs.port
-      : t('bridge.statusOff', null, 'Off');
-  const maskedToken = bs && bs.token
-    ? (bridgeTokenVisible ? bs.token : bs.token.slice(0, 6) + '••••••••••' + bs.token.slice(-4))
-    : '';
-  const primaryUrl = bs && bs.lanUrls && bs.lanUrls[0] ? bs.lanUrls[0] : (bs && bs.address) || '';
-
-  return `
-    <div class="disclosure${bridgeOpen ? ' open' : ''}">
-      <button type="button" class="disclosure-head" data-act="toggle-bridge-card">
-        <span class="disclosure-title">${esc(t('bridge.title', null, 'Remote Bridge'))}</span>
-        <span class="bridge-head-right">
-          <span class="status-dot ${dotCls}"></span>
-          <span>${esc(summary)}</span>
-        </span>
-        ${ICO.dchevron}
+      <div class="hairline" style="margin:2px 0"></div>
+      <button type="button" class="disclosure-toggle${showManual ? ' open' : ''}" data-act="toggle-remote-manual" aria-expanded="${showManual ? 'true' : 'false'}">
+        <span>${esc(t('remote.manualToggle', null, 'Enter token or custom URL manually'))}</span>
+        ${ICO.chevDown}
       </button>
-      <div class="disclosure-body">
-        ${bs ? `
-          <div class="bridge-row">
-            <span class="bridge-section-label">${esc(t('bridge.thisMac', null, 'This Mac'))}</span>
-            <button type="button" class="btn-xs ${bs.enabled ? 'btn-secondary' : 'btn-primary'}" data-act="toggle-bridge-server" data-enable="${bs.enabled ? '0' : '1'}" ${busy ? 'disabled' : ''}>${esc(bs.enabled ? t('bridge.disable', null, 'Disable') : t('bridge.enable', null, 'Enable Bridge'))}</button>
-          </div>
-          ${bs.enabled ? `
-            ${bs.error ? `<div class="err-text">${esc(bs.error)}</div>` : ''}
-            ${primaryUrl ? `
-              <div class="kv-row">
-                <span class="kv-key">${esc(t('bridge.address', null, 'Address'))}</span>
-                <span class="kv-val mono">${esc(primaryUrl)}</span>
-              </div>
-            ` : ''}
-            ${bs.token ? `
-              <div class="field">
-                <label class="field-label">${esc(t('bridge.token', null, 'Token'))}</label>
-                <div class="bridge-token-row">
-                  <div class="bridge-token-box">${esc(maskedToken)}</div>
-                  <button type="button" class="btn-xs btn-secondary" data-act="toggle-bridge-token">${esc(bridgeTokenVisible ? t('bridge.hide', null, 'Hide') : t('bridge.show', null, 'Show'))}</button>
-                  <button type="button" class="btn-xs btn-secondary" data-act="copy-bridge-token">${ICO.copy}<span>${esc(bridgeCopied ? t('bridge.copied', null, 'Copied') : t('bridge.copy', null, 'Copy'))}</span></button>
-                </div>
-              </div>
-            ` : ''}
-          ` : `
-            <div class="hint-text">${esc(t('bridge.localHint', null, 'Enable to let another paired Orca Mac build and preview devices on this Mac.'))}</div>
-          `}
-        ` : ''}
-
-        ${hosts.length > 0 ? `
-          ${bs ? '<div class="hairline" style="margin:2px 0"></div>' : ''}
-          <span class="bridge-section-label">${esc(t('bridge.pairedMacs', null, 'Paired Remote Macs'))}</span>
-          <div class="bridge-host-list">
-            ${hosts.map((h) => {
-              const isBusy = busy === 'setup:' + h.id;
-              const statusLabel = h.configured ? t('bridge.configured', null, 'Configured') : t('bridge.notConfigured', null, 'Not configured');
-              const sub = h.host && h.host !== h.name ? h.host + ' · ' + statusLabel : statusLabel;
-              return `
-                <div style="display:flex;flex-direction:column;gap:6px">
-                  <div class="bridge-host-row">
-                    <div class="bridge-host-meta">
-                      <span class="bridge-host-name">${esc(h.name)}</span>
-                      <span class="bridge-host-sub">${esc(sub)}</span>
-                    </div>
-                    <button type="button" class="btn-xs btn-secondary" data-act="auto-setup-host" data-env-id="${esc(h.id)}" data-env-name="${esc(h.name)}" ${busy ? 'disabled' : ''}>${esc(isBusy ? t('remote.settingUp', null, 'Setting up…') : h.configured ? t('bridge.resync', null, 'Re-sync') : t('remote.setupOne', null, 'Set up'))}</button>
-                  </div>
-                  ${renderSetupFeedback(h.id)}
-                </div>
-              `;
-            }).join('')}
-          </div>
-        ` : ''}
-      </div>
+      ${showManual ? `
+        <div class="field">
+          <label class="field-label">${esc(t('remote.bridgeToken', null, 'Bridge Token'))}</label>
+          <input id="inp-token" type="password" placeholder="${esc(t('remote.pasteTokenPlaceholder', { name: env.name }, 'Paste token from ' + env.name))}" value="${esc(tokenDraft)}" />
+        </div>
+        <div class="field">
+          <label class="field-label">${esc(t('remote.urlOrSsh', { hint: urlHint }, 'Bridge URL or SSH Target (' + urlHint + ')'))}</label>
+          <input id="inp-override" type="text" placeholder="${esc(placeholder)}" value="${esc(overrideDraft)}" />
+        </div>
+        <div class="actions-row">
+          <button type="button" class="btn ${hasManualDraft ? 'btn-primary' : 'btn-secondary'}" data-act="save-remote" ${busy ? 'disabled' : ''}>${esc(t('remote.saveConnect', null, 'Save & Connect'))}</button>
+        </div>
+        <div class="hint-text">${esc(t('remote.tokenHint', { name: env.name }, 'Or copy the token on ' + env.name + ' in Angel MobileBridge → Remote Bridge → Share This Mac.'))}</div>
+      ` : ''}
     </div>
   `;
 }
 
+// ── Root Render ───────────────────────────────────────────────────────────────────────────────
 function render() {
   if (!state) {
     root.innerHTML = '<div class="skel"></div>';
@@ -2140,44 +2106,41 @@ function render() {
   }
   const s = state;
   const chunks = [];
-  const discovery = renderPairedDiscovery(s);
 
-  if (!s.workspace) {
-    if (discovery) chunks.push(discovery);
-    if (s.otherRuns && s.otherRuns.length > 0) {
-      chunks.push(renderOtherRuns(s));
-      chunks.push(`<div class="footnote">${ICO.folder}<span>${esc(t('empty.noWorktreeFootnote', null, 'No active worktree — open a mobile project to build here.'))}</span></div>`);
-    } else {
-      chunks.push(`<div class="empty"><div class="icon-tile">${ICO.rocket}</div><h3>${esc(t('empty.noWorktreeTitle', null, 'No active worktree'))}</h3><p>${esc(t('empty.noWorktreeDesc', null, 'Open a worktree with an Xcode project or Gradle build.'))}</p></div>`);
-    }
-  } else if (s.workspace.environment && s.remoteError) {
-    chunks.push(renderRemoteSetup(s));
-    if (s.otherRuns && s.otherRuns.length > 0) chunks.push(renderOtherRuns(s));
-  } else if (!s.projects || s.projects.length === 0) {
-    if (discovery) chunks.push(discovery);
-    if (s.otherRuns && s.otherRuns.length > 0) {
-      chunks.push(renderOtherRuns(s));
-      chunks.push(`<div class="footnote">${ICO.folder}<span>${esc(t('empty.noAppFootnote', { name: s.workspace.name }, s.workspace.name + ' — no Xcode or Gradle project in this worktree.'))}</span></div>`);
-    } else {
-      chunks.push(`<div class="empty"><div class="icon-tile">${ICO.rocket}</div><h3>${esc(t('empty.noAppTitle', null, 'No mobile app here'))}</h3><p>${esc(t('empty.noAppDesc', { name: s.workspace.name }, 'No Xcode project or Gradle build found in ' + s.workspace.name + '.'))}</p></div>`);
-    }
+  if (view === 'bridge') {
+    chunks.push(renderBridgeSubview(s));
   } else {
+    chunks.push(renderMainTopBar(s));
+    const discovery = renderDiscoveryBar(s);
     if (discovery) chunks.push(discovery);
-    chunks.push(renderLaunchCard(s));
-    const alerts = renderAlerts(s);
-    if (alerts) chunks.push(alerts);
-    const picker = renderPicker(s);
-    if (picker) chunks.push(picker);
-    chunks.push(renderBuildSettings(s));
-    if (s.otherRuns && s.otherRuns.length > 0) chunks.push(renderOtherRuns(s));
-  }
 
-  const bridgeCard = renderRemoteBridgeCard(s);
-  if (bridgeCard) chunks.push(bridgeCard);
+    if (!s.workspace) {
+      if (s.otherRuns && s.otherRuns.length > 0) {
+        chunks.push(renderOtherRuns(s, true));
+        chunks.push(`<div class="footnote">${ICO.folder}<span>${esc(t('empty.noWorktreeFootnote', null, 'No active worktree — open a mobile project to build here.'))}</span></div>`);
+      } else {
+        chunks.push(`<div class="empty"><div class="icon-tile">${ICO.rocket}</div><h3>${esc(t('empty.noWorktreeTitle', null, 'No active worktree'))}</h3><p>${esc(t('empty.noWorktreeDesc', null, 'Open a worktree with an Xcode project or Gradle build.'))}</p></div>`);
+      }
+    } else if (s.workspace.environment && s.remoteError) {
+      chunks.push(renderRemoteSetup(s));
+      if (s.otherRuns && s.otherRuns.length > 0) chunks.push(renderOtherRuns(s, false));
+    } else if (!s.projects || s.projects.length === 0) {
+      if (s.otherRuns && s.otherRuns.length > 0) {
+        chunks.push(renderOtherRuns(s, true));
+        chunks.push(`<div class="footnote">${ICO.folder}<span>${esc(t('empty.noAppFootnote', { name: s.workspace.name }, s.workspace.name + ' — no Xcode or Gradle project in this worktree.'))}</span></div>`);
+      } else {
+        chunks.push(`<div class="empty"><div class="icon-tile">${ICO.rocket}</div><h3>${esc(t('empty.noAppTitle', null, 'No mobile app here'))}</h3><p>${esc(t('empty.noAppDesc', { name: s.workspace.name }, 'No Xcode project or Gradle build found in ' + s.workspace.name + '.'))}</p></div>`);
+      }
+    } else {
+      chunks.push(renderLaunchCard(s));
+      const alerts = renderAlerts(s);
+      if (alerts) chunks.push(alerts);
+      if (s.otherRuns && s.otherRuns.length > 0) chunks.push(renderOtherRuns(s, false));
+    }
+  }
 
   if (errorMsg) chunks.push(`<div class="err-text">${esc(errorMsg)}</div>`);
 
-  // Capture live log scroll positions before replacing DOM so user scroll-back is respected.
   const scrollState = new Map();
   for (const el of root.querySelectorAll('[data-live-log]')) {
     const k = el.getAttribute('data-live-log');
@@ -2235,6 +2198,31 @@ root.addEventListener('click', (ev) => {
     return;
   }
 
+  if (act === 'open-bridge-view') {
+    view = 'bridge';
+    pickerOpen = false;
+    targetPickerOpen = false;
+    configMenuOpen = false;
+    render();
+    void window.orca.plugin.request('bridge.status', { refresh: true }, { timeoutMs: 12000 }).catch(() => undefined);
+    return;
+  }
+  if (act === 'close-bridge-view') {
+    view = 'main';
+    render();
+    return;
+  }
+  if (act === 'refresh-bridge') {
+    bridgeRefreshing = true;
+    render();
+    void window.orca.plugin.request('bridge.status', { refresh: true }, { timeoutMs: 15000 })
+      .then(() => window.orca.plugin.request('state.get', {}, { timeoutMs: 15000 }))
+      .then(receiveState)
+      .catch(() => undefined)
+      .finally(() => { bridgeRefreshing = false; render(); });
+    return;
+  }
+
   if (act === 'inline-log-close') {
     const k = btn.getAttribute('data-key');
     if (k && inlineLogs[k]) {
@@ -2263,25 +2251,29 @@ root.addEventListener('click', (ev) => {
   if (act === 'toggle-config-menu') {
     ev.stopPropagation();
     configMenuOpen = !configMenuOpen;
-    if (configMenuOpen) targetPickerOpen = false;
+    if (configMenuOpen) { targetPickerOpen = false; pickerOpen = false; }
     render();
   } else if (act === 'pick-config') {
     ev.stopPropagation();
     const cfg = btn.getAttribute('data-config');
     configMenuOpen = false;
-    if (cfg && cfg !== state.config.configuration) {
-      void updateConfig('configuration', { configuration: cfg });
-    } else {
-      render();
-    }
+    if (cfg && cfg !== state.config.configuration) void updateConfig('configuration', { configuration: cfg });
+    else render();
   } else if (act === 'toggle-target-picker') {
     ev.stopPropagation();
     targetPickerOpen = !targetPickerOpen;
     if (targetPickerOpen) {
       configMenuOpen = false;
+      pickerOpen = false;
       if (schemes === null) void loadSchemes(false);
     }
     render();
+  } else if (act === 'pick-project') {
+    ev.stopPropagation();
+    const projPath = btn.getAttribute('data-project');
+    targetPickerOpen = false;
+    if (projPath && projPath !== state.config.project) void updateConfig('project', { project: projPath });
+    else render();
   } else if (act === 'pick-target') {
     ev.stopPropagation();
     const sc = btn.getAttribute('data-scheme');
@@ -2289,30 +2281,26 @@ root.addEventListener('click', (ev) => {
     if (sc && sc !== state.config.scheme) {
       showAllDevices = false;
       void updateConfig('scheme', { scheme: sc });
-    } else {
-      render();
-    }
+    } else render();
   } else if (act === 'toggle-all-schemes') {
     ev.stopPropagation();
     showAllSchemes = !showAllSchemes;
     render();
   } else if (act === 'toggle-all-devices') {
+    ev.stopPropagation();
     showAllDevices = !showAllDevices;
     render();
   } else if (act === 'match-device') {
     const sc = state.config.scheme || defaultMobileScheme();
     if (sc) void updateConfig('scheme', { scheme: sc });
   } else if (act === 'toggle-picker') {
+    ev.stopPropagation();
     pickerOpen = !pickerOpen;
     if (pickerOpen) {
       targetPickerOpen = false;
       configMenuOpen = false;
+      void loadDevices();
     }
-    writePref('pickerOpen', pickerOpen);
-    if (pickerOpen) void loadDevices();
-    render();
-  } else if (act === 'toggle-build') {
-    buildOpen = !buildOpen;
     render();
   } else if (act === 'toggle-log') {
     logOpen = !logOpen;
@@ -2321,21 +2309,27 @@ root.addEventListener('click', (ev) => {
     liveLogOpen = !liveLogOpen;
     writePref('liveLogOpen', liveLogOpen);
     render();
+  } else if (act === 'toggle-remote-manual') {
+    remoteManualOpen = !remoteManualOpen;
+    render();
   } else if (act === 'open-terminal') {
     const ws = state.workspace;
     if (!ws) return;
     const remoteKey = ws.environment ? { key: wsKey(ws) } : {};
     void guarded('show', () => window.orca.plugin.request('worktree.show', { path: ws.path, ...remoteKey, terminal: true }));
   } else if (act === 'tab') {
+    ev.stopPropagation();
     destTab = btn.getAttribute('data-tab') || 'simulators';
     writePref('destTab', destTab);
     render();
   } else if (act === 'refresh-devices') {
+    ev.stopPropagation();
     void loadDevices(true);
   } else if (act === 'reload-schemes') {
     ev.stopPropagation();
     void loadSchemes(true);
   } else if (act === 'run') {
+    pickerOpen = false;
     void guarded('run', async () => receiveState(await window.orca.plugin.request('run', undefined, { timeoutMs: 120000 })));
   } else if (act === 'stop') {
     void guarded('stop', async () => receiveState(await window.orca.plugin.request('stop', {})));
@@ -2348,18 +2342,25 @@ root.addEventListener('click', (ev) => {
     const hit = state.projects.find((p) => p.platform === plat);
     if (hit) void updateConfig('platform', { project: hit.path });
   } else if (act === 'pick-device') {
+    ev.stopPropagation();
     const udid = btn.getAttribute('data-udid');
     const d = (devices || []).find((x) => x.udid === udid);
     if (d) {
       pickerOpen = false;
-      writePref('pickerOpen', false);
       const dest = { platform: d.platform, kind: d.kind, udid: d.udid, name: d.name };
       if (d.osFamily) dest.osFamily = d.osFamily;
       void updateConfig('destination', { destination: dest });
     }
   } else if (act === 'create-wt-sim') {
+    ev.stopPropagation();
+    const platform = platformOf(state);
+    const targetScheme = state.config.scheme || defaultMobileScheme();
+    const wantTv = platform === 'ios' && !isMacScheme(targetScheme) && inferOsFamily(targetScheme) === 'tvos';
+    const base = (devices || []).find((d) => d.platform === 'ios' && d.kind === 'simulator' && (d.osFamily || 'ios') === (wantTv ? 'tvos' : 'ios'));
+    if (!base) return;
+    pickerOpen = false;
     void guarded('simulator', async () => {
-      const res = await window.orca.plugin.request('simulator.createForWorktree', {}, { timeoutMs: 30000 });
+      const res = await window.orca.plugin.request('simulator.createForWorktree', { baseUdid: base.udid, osFamily: wantTv ? 'tvos' : 'ios' }, { timeoutMs: 30000 });
       if (res && res.state) receiveState(res.state);
       await loadDevices();
     });
@@ -2386,10 +2387,17 @@ root.addEventListener('click', (ev) => {
         receiveState(await window.orca.plugin.request('remote.dismissSetup', { envId }, { timeoutMs: 10000 }));
       });
     }
-  } else if (act === 'toggle-bridge-card') {
-    bridgeOpen = !bridgeOpen;
-    writePref('bridgeOpen', bridgeOpen);
-    render();
+  } else if (act === 'dismiss-all-pending') {
+    const pending = (state.pairedHosts || []).filter((h) => !h.configured && !h.dismissed);
+    if (pending.length) {
+      void guarded('dismiss', async () => {
+        let latest = state;
+        for (const h of pending) {
+          latest = await window.orca.plugin.request('remote.dismissSetup', { envId: h.id }, { timeoutMs: 10000 });
+        }
+        receiveState(latest);
+      });
+    }
   } else if (act === 'toggle-bridge-server') {
     const enable = btn.getAttribute('data-enable') === '1';
     void guarded('bridge', async () => {
@@ -2405,25 +2413,42 @@ root.addEventListener('click', (ev) => {
         if (!ok) return;
         bridgeCopied = true;
         render();
-        setTimeout(() => {
-          bridgeCopied = false;
-          render();
-        }, 1600);
+        setTimeout(() => { bridgeCopied = false; render(); }, 1500);
       });
     }
+  } else if (act === 'copy-bridge-url') {
+    const bs = state.bridgeServer;
+    const url = (bs && bs.lanUrls && bs.lanUrls[0]) || (bs && bs.address);
+    if (url) {
+      void copyText(url).then((ok) => {
+        if (!ok) return;
+        bridgeAddrCopied = true;
+        render();
+        setTimeout(() => { bridgeAddrCopied = false; render(); }, 1500);
+      });
+    }
+  } else if (act === 'toggle-host-manual') {
+    const envId = btn.getAttribute('data-env-id');
+    if (envId) {
+      manualHostOpen[envId] = !manualHostOpen[envId];
+      render();
+    }
+  } else if (act === 'save-host-manual') {
+    const envId = btn.getAttribute('data-env-id');
+    if (!envId) return;
+    const draft = manualHostDrafts[envId] || { token: '', override: '' };
+    const payload = buildRemoteConfigurePayload(envId, draft.token, draft.override);
+    void guarded('remote', async () => {
+      receiveState(await window.orca.plugin.request('remote.configure', payload, { timeoutMs: 25000 }));
+      manualHostOpen[envId] = false;
+      manualHostDrafts[envId] = { token: '', override: '' };
+    });
   } else if (act === 'save-remote') {
     const env = state.workspace && state.workspace.environment;
     if (!env) return;
     const tok = (document.getElementById('inp-token')?.value || '').trim();
     const ov = (document.getElementById('inp-override')?.value || '').trim();
-    const payload = { envId: env.id };
-    if (tok) payload.bridgeToken = tok;
-    if (ov) {
-      if (ov.startsWith('http://') || ov.startsWith('https://')) payload.bridgeUrl = ov;
-      else if (ov.startsWith('ssh://')) payload.sshTarget = ov.slice(6);
-      else if (ov.includes(':')) payload.bridgeUrl = 'http://' + ov;
-      else payload.sshTarget = ov;
-    }
+    const payload = buildRemoteConfigurePayload(env.id, tok, ov);
     void guarded('remote', async () => {
       receiveState(await window.orca.plugin.request('remote.configure', payload, { timeoutMs: 25000 }));
       await loadDevices();
@@ -2431,56 +2456,68 @@ root.addEventListener('click', (ev) => {
   }
 });
 
+function buildRemoteConfigurePayload(envId, tokRaw, ovRaw) {
+  const tok = String(tokRaw || '').trim();
+  const ov = String(ovRaw || '').trim();
+  const payload = { envId };
+  if (tok) payload.bridgeToken = tok;
+  if (ov) {
+    if (ov.startsWith('http://') || ov.startsWith('https://')) payload.bridgeUrl = ov;
+    else if (ov.startsWith('ssh://')) payload.sshTarget = ov.slice(6);
+    else if (ov.includes(':')) payload.bridgeUrl = 'http://' + ov;
+    else payload.sshTarget = ov;
+  }
+  return payload;
+}
+
 document.addEventListener('click', (ev) => {
-  if (!configMenuOpen && !targetPickerOpen) return;
+  if (!configMenuOpen && !targetPickerOpen && !pickerOpen) return;
   const inConfig = ev.target && ev.target.closest && ev.target.closest('.config-wrap');
   const inTarget = ev.target && ev.target.closest && ev.target.closest('.target-wrap');
+  const inDevice = ev.target && ev.target.closest && (ev.target.closest('.device-popover') || ev.target.closest('[data-act="toggle-picker"]'));
   let changed = false;
   if (configMenuOpen && !inConfig) { configMenuOpen = false; changed = true; }
   if (targetPickerOpen && !inTarget) { targetPickerOpen = false; changed = true; }
+  if (pickerOpen && !inDevice) { pickerOpen = false; changed = true; }
   if (changed) render();
 });
 
 document.addEventListener('keydown', (ev) => {
-  if (ev.key === 'Escape' && (configMenuOpen || targetPickerOpen)) {
-    configMenuOpen = false;
-    targetPickerOpen = false;
-    render();
+  if (ev.key === 'Escape') {
+    if (configMenuOpen || targetPickerOpen || pickerOpen) {
+      configMenuOpen = false;
+      targetPickerOpen = false;
+      pickerOpen = false;
+      render();
+    } else if (view === 'bridge') {
+      view = 'main';
+      render();
+    }
   }
 });
 
 root.addEventListener('input', (ev) => {
-  if (ev.target.id === 'inp-token') {
-    const prevEmpty = !tokenDraft.trim() && !overrideDraft.trim();
-    tokenDraft = ev.target.value;
-    const nextEmpty = !tokenDraft.trim() && !overrideDraft.trim();
-    if (prevEmpty !== nextEmpty) {
-      const saveBtn = root.querySelector('[data-act="save-remote"]');
-      const autoBtn = root.querySelector('.notice [data-act="auto-setup-host"]');
-      if (saveBtn) { saveBtn.classList.toggle('btn-primary', !nextEmpty); saveBtn.classList.toggle('btn-secondary', nextEmpty); }
-      if (autoBtn) { autoBtn.classList.toggle('btn-primary', nextEmpty); autoBtn.classList.toggle('btn-secondary', !nextEmpty); }
-    }
-  }
-  if (ev.target.id === 'inp-override') {
-    const prevEmpty = !tokenDraft.trim() && !overrideDraft.trim();
-    overrideDraft = ev.target.value;
-    const nextEmpty = !tokenDraft.trim() && !overrideDraft.trim();
-    if (prevEmpty !== nextEmpty) {
-      const saveBtn = root.querySelector('[data-act="save-remote"]');
-      const autoBtn = root.querySelector('.notice [data-act="auto-setup-host"]');
-      if (saveBtn) { saveBtn.classList.toggle('btn-primary', !nextEmpty); saveBtn.classList.toggle('btn-secondary', nextEmpty); }
-      if (autoBtn) { autoBtn.classList.toggle('btn-primary', nextEmpty); autoBtn.classList.toggle('btn-secondary', !nextEmpty); }
-    }
-  }
-});
-
-root.addEventListener('change', (ev) => {
   const el = ev.target;
-  const act = el.getAttribute && el.getAttribute('data-act');
-  if (!act) return;
-  if (act === 'change-project') void updateConfig('project', { project: el.value });
-  else if (act === 'change-scheme') void updateConfig('scheme', { scheme: el.value || null });
-  else if (act === 'change-config') void updateConfig('configuration', { configuration: el.value });
+  if (el.id === 'inp-token' || el.id === 'inp-override') {
+    const prevEmpty = !tokenDraft.trim() && !overrideDraft.trim();
+    if (el.id === 'inp-token') tokenDraft = el.value;
+    else overrideDraft = el.value;
+    const nextEmpty = !tokenDraft.trim() && !overrideDraft.trim();
+    if (prevEmpty !== nextEmpty) {
+      const saveBtn = root.querySelector('[data-act="save-remote"]');
+      const autoBtn = root.querySelector('.notice [data-act="auto-setup-host"]');
+      if (saveBtn) { saveBtn.classList.toggle('btn-primary', !nextEmpty); saveBtn.classList.toggle('btn-secondary', nextEmpty); }
+      if (autoBtn) { autoBtn.classList.toggle('btn-primary', nextEmpty); autoBtn.classList.toggle('btn-secondary', !nextEmpty); }
+    }
+    return;
+  }
+  const field = el.getAttribute && el.getAttribute('data-host-field');
+  const envId = el.getAttribute && el.getAttribute('data-env-id');
+  if (field && envId) {
+    const cur = manualHostDrafts[envId] || { token: '', override: '' };
+    cur[field] = el.value;
+    manualHostDrafts[envId] = cur;
+  }
 });
 
 // ── Live Lifecycle & Auto-refresh ─────────────────────────────────────────────────────────────
@@ -2488,14 +2525,10 @@ window.orca.plugin.on('state.changed', receiveState);
 window.orca.plugin.on('run.log', (pkt) => {
   if (!state || !pkt || !pkt.key) return;
   const text = String(pkt.liveLog || '');
-  if (state.workspace && wsKey(state.workspace) === pkt.key && state.run) {
-    state.run.liveLog = text;
-  }
+  if (state.workspace && wsKey(state.workspace) === pkt.key && state.run) state.run.liveLog = text;
   if (state.otherRuns) {
     for (const o of state.otherRuns) {
-      if (o.workspace && wsKey(o.workspace) === pkt.key && o.run) {
-        o.run.liveLog = text;
-      }
+      if (o.workspace && wsKey(o.workspace) === pkt.key && o.run) o.run.liveLog = text;
     }
   }
   for (const el of root.querySelectorAll('[data-live-log]')) {
@@ -2514,7 +2547,6 @@ window.orca.on('theme', ({ colorScheme }) => {
   document.documentElement.classList.toggle('dark', colorScheme !== 'light');
 });
 
-// Live elapsed time + build progress updates in-place (zero DOM thrash / zero focus loss)
 setInterval(() => {
   if (!state || document.visibilityState === 'hidden') return;
   for (const el of root.querySelectorAll('[data-dur]')) {
@@ -2534,19 +2566,17 @@ setInterval(() => {
     const bar = root.querySelector('[data-prog-bar="other:' + idx + '"]');
     const meta = root.querySelector('[data-prog-meta="other:' + idx + '"]');
     if (bar) bar.style.width = p + '%';
-    if (meta) meta.textContent = p + '%' + (o.run.startedAt ? ' · ' + formatDuration(o.run.startedAt) : '');
+    if (meta) meta.textContent = p + '%';
   });
 }, 1000);
 
-// Quietly refresh devices every 3.5s while picker is open and visible
 setInterval(() => {
-  if (!state || !pickerOpen || !state.projects || state.projects.length === 0 || document.visibilityState === 'hidden') return;
+  if (!state || !pickerOpen || view !== 'main' || !state.projects || state.projects.length === 0 || document.visibilityState === 'hidden') return;
   void loadDevices();
 }, 3500);
 
-// Auto-refresh any open inline Console output panel every 2s while its run is live
 setInterval(() => {
-  if (!state || document.visibilityState === 'hidden') return;
+  if (!state || view !== 'main' || document.visibilityState === 'hidden') return;
   if (state.workspace && state.run && state.run.phase === 'running') {
     const k = wsKey(state.workspace);
     if (inlineLogs[k] && inlineLogs[k].open) void refreshInlineLogQuiet(k, state.workspace.path, 'out');

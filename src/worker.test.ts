@@ -635,14 +635,29 @@ test('local workspace preview streams via loopback BridgeServer into Device Prev
     const switched = await worker.request('preview.open', {
       udid: 'Pixel_9',
       key: list.workspaceKey,
-      focusPanel: false
+      focusPanel: false,
+      syncDestination: true
     })
     assert.equal(switched.attached, true)
+    // Switching to an Android emulator while focused on an iOS-only workspace must NOT clobber iOS config.destination.
+    assert.equal(switched.syncedDestination, undefined)
+    assert.equal((await worker.request('state.get')).config.destination?.udid, 'SIM')
     const st2 = await worker.request('preview.state')
     assert.equal(st2.active, true)
     assert.equal(st2.host, 'Local Mac')
     assert.equal(st2.udid, 'Pixel_9')
     assert.equal(st2.platform, 'android')
+
+    // Switching to a compatible iOS simulator (iPad Air) syncs config.destination cleanly.
+    const synced = await worker.request('preview.open', {
+      udid: 'SIM-2',
+      key: list.workspaceKey,
+      focusPanel: false,
+      syncDestination: true
+    })
+    assert.equal(synced.attached, true)
+    assert.equal(synced.syncedDestination, true)
+    assert.equal((await worker.request('state.get')).config.destination?.udid, 'SIM-2')
 
     await worker.deactivate()
   } finally {

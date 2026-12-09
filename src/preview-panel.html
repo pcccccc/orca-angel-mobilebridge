@@ -160,9 +160,18 @@
   .primary-btn {
     background: var(--dh-pill-bg); color: var(--dh-text); border-radius: 999px;
     border: 1px solid var(--dh-pill-border); box-shadow: var(--dh-pill-shadow);
-    padding: 7px 20px; font-weight: 500; font-size: 12.5px;
+    padding: 7px 18px; font-weight: 500; font-size: 12.5px;
   }
   .primary-btn:hover { background: var(--dh-pill-active-bg); }
+  .primary-btn.accent {
+    background: linear-gradient(180deg, #1b8eff 0%, #0077ed 100%);
+    color: #ffffff;
+    border-color: rgba(255, 255, 255, 0.16);
+    box-shadow: 0 4px 14px rgba(10, 132, 255, 0.30), inset 0 0.5px 0 rgba(255, 255, 255, 0.28);
+  }
+  .primary-btn.accent:hover {
+    background: linear-gradient(180deg, #2d98ff 0%, #0a84ff 100%);
+  }
   .warn-btn {
     border: 1px solid var(--dh-warn); color: var(--dh-warn); border-radius: 999px; padding: 3px 10px; font-size: 11px;
   }
@@ -180,7 +189,15 @@
     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48), inset 0 0.5px 0 var(--dh-pill-rim);
     z-index: 42;
   }
-  .device-pop.show { display: flex; }
+  @keyframes dh-popIn {
+    from { opacity: 0.9; transform: translateY(-2px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .device-pop.show {
+    display: flex;
+    transform-origin: top left;
+    animation: dh-popIn 110ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
   .dev-pop-head {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     padding: 2px 4px 3px 8px;
@@ -240,7 +257,11 @@
     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48), inset 0 0.5px 0 var(--dh-pill-rim);
     z-index: 40;
   }
-  .more-pop.show { display: flex; }
+  .more-pop.show {
+    display: flex;
+    transform-origin: top right;
+    animation: dh-popIn 110ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
   .menu-item {
     width: 100%; justify-content: flex-start; gap: 8px;
     height: 30px; padding: 0 10px; border-radius: 8px;
@@ -634,8 +655,8 @@
       <h3 id="empty-title">No active preview</h3>
       <p id="empty-desc">Select a simulator or Android device from the switcher above, or click Connect below.</p>
       <div class="empty-actions">
+        <button id="btn-choose-sim" class="primary-btn accent">Choose Simulator</button>
         <button id="btn-connect" class="primary-btn">Connect Preview</button>
-        <button id="btn-choose-sim" class="primary-btn">Choose Simulator</button>
       </div>
     </div>
 
@@ -1212,6 +1233,10 @@ function applyState(s) {
     emptyEl.style.display = 'flex';
     emptyTitleEl.textContent = s && s.error ? t('preview.unavailableTitle', null, 'Preview unavailable') : t('preview.noActiveTitle', null, 'No active preview');
     emptyDescEl.textContent = (s && s.error) || t('preview.noActiveDesc', null, 'Select a simulator or Android device from the switcher above, or click Connect below.');
+    const btnConn = document.getElementById('btn-connect');
+    const hasErr = Boolean(s && s.error);
+    if (btnConn) btnConn.classList.toggle('accent', hasErr);
+    btnChooseSim.classList.toggle('accent', !hasErr);
     bezelWrapEl.classList.remove('visible');
     hubBarEl.classList.remove('visible');
     pillEnvEl.classList.add('hidden');
@@ -2113,7 +2138,7 @@ async function switchToDevice(dev) {
   emptyEl.style.display = 'none';
   bezelWrapEl.classList.add('visible');
   try {
-    const payload = { udid: dev.udid, focusPanel: false };
+    const payload = { udid: dev.udid, focusPanel: false, syncDestination: true };
     if (previewWorkspaceKey) payload.key = previewWorkspaceKey;
     const res = await window.orca.plugin.request('preview.open', payload, { timeoutMs: 50000 });
     if (res && res.attached === false) {
@@ -2121,7 +2146,11 @@ async function switchToDevice(dev) {
       await refreshState(false);
     } else {
       await refreshState(false);
-      if (res && res.message && !current?.active) toast(res.message);
+      if (res && res.syncedDestination) {
+        toast(t('preview.switchedSynced', { name: dev.name }, 'Switched to ' + dev.name + ' · Run target synced'));
+      } else if (res && res.message && !current?.active) {
+        toast(res.message);
+      }
     }
   } catch (e) {
     toast((e && e.message) || t('preview.switchFailed', null, 'Switch failed'));

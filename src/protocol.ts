@@ -40,8 +40,8 @@ declare module 'orca' {
     }
     /** Attaches the current (or requested) simulator/emulator/Android device and opens the live preview panel. */
     'preview.open': {
-      input: { udid?: string; key?: string; focusPanel?: boolean }
-      output: { attached: boolean; previewUrl?: string; message?: string }
+      input: { udid?: string; key?: string; focusPanel?: boolean; syncDestination?: boolean }
+      output: { attached: boolean; previewUrl?: string; message?: string; syncedDestination?: boolean }
     }
     /** Lists previewable simulators/emulators for the active preview (or focused) host. */
     'preview.devices': {

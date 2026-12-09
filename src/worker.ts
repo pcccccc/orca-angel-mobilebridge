@@ -1551,8 +1551,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   async function openPreview(
     udid?: string,
     runKey?: string,
-    focusPanel = true
-  ): Promise<{ attached: boolean; previewUrl?: string; message?: string }> {
+    focusPanel = true,
+    syncDestination = false
+  ): Promise<{ attached: boolean; previewUrl?: string; message?: string; syncedDestination?: boolean }> {
     await restoreRunsReady.catch(() => undefined)
     let workspace: WorkspaceInfo | undefined = runKey ? runWorkspaces.get(runKey) : undefined
     if (!workspace && runKey && lastPreview && keyOf(lastPreview.workspace) === runKey) {
@@ -1613,10 +1614,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
 
     dest = config?.destination
+    let pickedFromSwitcher: Device | undefined
     if (udid) {
       const { devices } = await devicesFor(workspace)
       const hit = devices.find((d) => d.udid === udid)
-      dest = hit ? pickDestination(hit) : dest
+      if (hit) {
+        pickedFromSwitcher = hit
+        dest = pickDestination(hit)
+      }
     }
     if (!dest && run?.destinationUdid && run.platform && run.destinationKind) {
       dest = {
@@ -1648,7 +1653,37 @@ export default function activate(orca: OrcaWorkerApi): void {
         message: 'Live screen preview is supported for iOS/tvOS simulators and Android emulators/phones. Physical iOS/tvOS devices stream console logs only.'
       }
     }
-    return openHostPreview(workspace, dest, undefined, focusPanel)
+    const result = await openHostPreview(workspace, dest, undefined, focusPanel)
+    let syncedDestination = false
+    if (result.attached && syncDestination && pickedFromSwitcher && focused && focusedProjects.length > 0) {
+      const focusedKey = keyOf(focused)
+      const sameHost = (focused.environment?.id ?? 'local') === (workspace.environment?.id ?? 'local')
+      if (sameHost && keyOf(workspace) === focusedKey) {
+        const focusedCfg = await readConfig(focusedKey)
+        const targetPlatform = platformOf(focusedCfg.project, focusedProjects)
+        const platformMatches = pickedFromSwitcher.platform === targetPlatform
+        const scheme = focusedCfg.scheme
+        const macScheme = Boolean(scheme && /(?:macos|osx)/i.test(scheme))
+        const familyMatches =
+          targetPlatform !== 'ios' ||
+          !scheme ||
+          macScheme ||
+          (pickedFromSwitcher.osFamily ?? 'ios') === inferAppleOsFamily(scheme)
+        if (platformMatches && familyMatches) {
+          const nextDest = pickDestination(pickedFromSwitcher)
+          if (
+            focusedCfg.destination?.udid !== nextDest.udid ||
+            focusedCfg.destination?.name !== nextDest.name ||
+            focusedCfg.destination?.osFamily !== nextDest.osFamily
+          ) {
+            await writeConfig(focusedKey, { destination: nextDest })
+            await publish()
+          }
+          syncedDestination = true
+        }
+      }
+    }
+    return syncedDestination ? { ...result, syncedDestination: true } : result
   }
 
   // ── Commands ────────────────────────────────────────────────────────────────────────────────
@@ -1902,7 +1937,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('preview.open', async (input) =>
-    openPreview(input?.udid, input?.key, input?.focusPanel ?? true)
+    openPreview(input?.udid, input?.key, input?.focusPanel ?? true, Boolean(input?.syncDestination))
   )
   orca.panels.handle('preview.devices', async () => {
     await restoreRunsReady.catch(() => undefined)
@@ -2049,7 +2084,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  orca.panels.handle('bridge.status', async () => toJson(await bridgeServerStatus()))
+  orca.panels.handle('bridge.status', async (input) => {
+    if (input?.refresh) {
+      await pairedHostsInfo(true)
+      void publish()
+    }
+    return toJson(await bridgeServerStatus())
+  })
 
   orca.panels.handle('bridge.toggle', async ({ enabled }) => {
     if (enabled) await enableBridgeServer()
