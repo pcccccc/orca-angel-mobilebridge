@@ -27,6 +27,7 @@
   <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
   <a href="#remote-mac-setup--security">Remote Bridge</a> &nbsp;·&nbsp;
   <a href="#compatibility-matrix-v100">Compatibility</a> &nbsp;·&nbsp;
+  <a href="#roadmap">Roadmap</a> &nbsp;·&nbsp;
   <a href="#reference">CLI &amp; Settings</a>
 </p>
 
@@ -135,6 +136,24 @@ Both **Angel MobileBridge** and **Device Preview** automatically follow Orca Des
 | Physical Android Phones, Physical Apple TV & Linux Hosts | **Experimental** | Core support implemented; broader hardware testing welcome |
 
 > **Note on older iOS devices (< iOS 17)**: Xcode 27's `devicectl` / CoreDevice protocol only pairs with iOS/iPadOS 17+. Older physical iOS devices require legacy Xcode / MobileDevice tooling.
+
+## Roadmap
+
+Planned improvements currently in progress and next up:
+
+### High-FPS & Low-Latency Streaming (30–60 fps)
+- [ ] **Bypass `panels.post` IPC Ceiling** — Stream binary frames over a local loopback HTTP/WebSocket bridge when permitted by the Orca panel sandbox, eliminating Base64 overhead and the `200 msgs / 10s` IPC cap (`~18 fps` today).
+- [ ] **Hardware H.264 + WebCodecs Pipeline** — Upgrade from per-frame MJPEG to macOS `VideoToolbox` hardware H.264 encoding paired with browser-native `WebCodecs` decoding, slashing WAN/VPN bandwidth from `~8 Mbps` to `~0.5–1.5 Mbps` while pushing `30–60 fps`.
+- [ ] **Persistent Android Video Stream** — Replace per-frame `adb exec-out screencap` (`~4–8 fps`) with a continuous `screenrecord` / `scrcpy-server` H.264 stream for smooth `30–60 fps` Android emulator and device previews.
+
+### Responsive Input & Physical Device Mirroring
+- [ ] **Persistent Touch & Gesture Injection** — Replace per-gesture CLI subprocess spawns with a persistent control channel for low-latency (`<30 ms`) continuous `DOWN → MOVE → UP` drags and scrolling.
+- [ ] **Physical Device Screen Mirroring** — Live preview support for USB-connected iPhones (`CoreMediaIO` / `AVFoundation`) and physical Android phones (`scrcpy`).
+- [ ] **Optional Preview Diagnostics HUD** — Toggleable overlay in **Device Preview** showing real-time FPS, round-trip latency (ms), bitrate, and active adaptive tier.
+
+### Zero-Config WAN & Cross-Framework Ecosystem
+- [ ] **Auto-Discover Tailscale & WireGuard Endpoints** — Automatically detect Tailscale MagicDNS / WireGuard addresses during guided setup so internet-paired Macs connect without manual URL entry.
+- [ ] **Flutter & React Native / Expo Support** — Native detection of `pubspec.yaml` and Expo/RN workspaces with one-click Hot Reload (`r` / `R`) and Metro integration.
 
 ## Reference
 
