@@ -603,3 +603,51 @@ test('mobilebridge bridge CLI enables, inspects, and disables the Bridge Server'
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('local workspace preview streams via loopback BridgeServer into Device Preview and switches simulators', async () => {
+  const root = await fakeWorktree()
+  const prevDisableCli = process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI
+  try {
+    process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI = '1'
+    const worker = await mountWorker(main, { host: hostFor(root), events: ['workspace.changed'] })
+    await worker.request('state.get')
+    await worker.request('config.update', {
+      scheme: 'App',
+      destination: { platform: 'ios', kind: 'simulator', udid: 'SIM', name: 'iPhone 18 Pro' }
+    })
+
+    const opened = await worker.request('preview.open', { focusPanel: false })
+    assert.equal(opened.attached, true)
+    assert.match(opened.previewUrl ?? '', /^http:\/\/127\.0\.0\.1:\d+\/preview\/[A-Za-z0-9_-]+$/)
+
+    const st1 = await worker.request('preview.state')
+    assert.equal(st1.active, true)
+    assert.equal(st1.host, 'Local Mac')
+    assert.equal(st1.udid, 'SIM')
+    assert.equal(st1.deviceName, 'iPhone 18 Pro')
+
+    const list = await worker.request('preview.devices', {})
+    assert.equal(list.host, 'Local Mac')
+    assert.equal(list.activeUdid, 'SIM')
+    assert.equal(list.devices.some((d) => d.udid === 'PHONE'), false)
+    assert.ok(list.devices.some((d) => d.udid === 'Pixel_9'))
+
+    const switched = await worker.request('preview.open', {
+      udid: 'Pixel_9',
+      key: list.workspaceKey,
+      focusPanel: false
+    })
+    assert.equal(switched.attached, true)
+    const st2 = await worker.request('preview.state')
+    assert.equal(st2.active, true)
+    assert.equal(st2.host, 'Local Mac')
+    assert.equal(st2.udid, 'Pixel_9')
+    assert.equal(st2.platform, 'android')
+
+    await worker.deactivate()
+  } finally {
+    if (prevDisableCli === undefined) delete process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI
+    else process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI = prevDisableCli
+    await rm(root, { recursive: true, force: true })
+  }
+})

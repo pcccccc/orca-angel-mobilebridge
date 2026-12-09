@@ -7,7 +7,7 @@ Build, run, and interactively preview iOS, tvOS, and Android apps across **local
 ## Highlights
 
 - **Local & Remote Mac Builds (Bridge + SSH Fallback)** — Trigger native `xcodebuild` / Gradle builds on your local Mac or any paired remote Orca Mac host over an authenticated HTTP/HTTPS JSON-RPC Bridge Server, with automatic passwordless SSH ControlMaster fallback.
-- **Interactive Device Preview Sidebar** — Stream live remote iOS/tvOS simulators and Android emulators directly inside Orca with tap, drag, swipe, trackpad scroll, rotation, light/dark appearance, Apple TV D-pad controls, in-panel simulator switching, and Xcode Device Hub–style zoom controls (`−`, `Fit`, `+`, `1:1`, plus `⌘+/⌘-/⌘0/⌘1` & pinch-to-zoom).
+- **Interactive Device Preview Sidebar** — Stream live local and remote iOS/tvOS simulators and Android emulators directly inside Orca's Device Preview panel with tap, drag, swipe, trackpad scroll, rotation, light/dark appearance, Apple TV D-pad controls, in-panel simulator switching, and Xcode Device Hub–style zoom controls (`−`, `Fit`, `+`, `1:1`, plus `⌘+/⌘-/⌘0/⌘1` & pinch-to-zoom).
 - **Adaptive LAN & WAN Streaming** — Server-side macOS ImageIO hardware-subsampled JPEG scaling (`Auto`, `Fast 560p`, `1080p`, `Full`) with idle frame deduplication (0 network traffic while static) and automatic congestion step-down (`720p → 560p → 420p`) over VPN, cellular, or HTTPS reverse proxies (`X-Accel-Buffering: no`).
 - **Foldable iPhone Duo & Multi-Target Support** — Automatic inner/outer display orientation sync, hinge fold/unfold angle controls, floating multi-target (`iOS` / `tvOS` / `macOS`) & `Debug` / `Release` switchers, and instant (~4 ms) disk-first Xcode `.xcscheme` / `project.pbxproj` discovery.
 - **Xcode 27 Physical Devices & Live Logs** — Supports Xcode 27 `devicectl` `properties.*` & legacy schemas, USB-before-Wi-Fi priority, actionable diagnostics (locked screen, Developer Mode off, untrusted certificate, unpaired), live build log streaming, and inline device console logs.
@@ -66,7 +66,7 @@ Copy the generated Bearer Token and configure it on your desktop Orca under **Se
 | Remote Mac via LAN Bridge Server | **Tested** | Native builds, live logs, interactive MJPEG preview |
 | Remote Mac via Tailscale / HTTPS Proxy | **Supported (Beta)** | Adaptive congestion scaling (`720p/560p/420p`), HTTPS stream, `X-Accel-Buffering: no`; WAN field testing ongoing |
 | Remote Mac via SSH ControlMaster Fallback | **Tested** | Automated fallback when Bridge is disabled/unreachable |
-| Local & Remote Android (Gradle / `adb`) | **Experimental** | Unit-tested; remote `screencap` preview & physical Android devices need broader real-device testing |
+| Local & Remote Android Emulator Preview (`adb` / ImageIO JPEG) | **Tested** | Live ImageIO JPEG MJPEG stream (`~24 KB` / frame) + touch/button/dark-mode input verified on `Pixel 9 API 35`; Gradle builds & physical Android phones need broader real-device testing |
 | Physical Apple TV (`tvOS`) & Linux Remote Hosts | **Experimental** | Core support implemented; community feedback welcome |
 
 > **Note on older iOS devices (< iOS 17)**: Xcode 27's `devicectl` / CoreDevice protocol only pairs with iOS/iPadOS 17+. Older iOS physical devices require legacy Xcode / MobileDevice tooling.

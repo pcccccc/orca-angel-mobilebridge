@@ -37,6 +37,7 @@ import { extractBuildErrors, formatLiveLog, inferAppleOsFamily, logTail } from '
 import { followCommand, isAlive, readFileTail, stopProcessGroup, workDir } from './platforms/runner'
 import { progressOf } from './progress'
 import './protocol'
+import { BridgeClient } from './remote/bridge-client'
 import { startBridgeServer, type BridgeServerHandle } from './remote/bridge-server'
 import { RemoteManager } from './remote/manager'
 import { PreviewStreamPump } from './remote/preview-pump'
@@ -239,7 +240,31 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   const remoteManager = new RemoteManager(readRemoteSettings)
-  let lastRemotePreview: { workspace: WorkspaceInfo; dest: Destination } | null = null
+  let localPreviewHandle: BridgeServerHandle | null = null
+  let localPreviewStarting: Promise<BridgeServerHandle> | null = null
+  async function ensureLocalPreviewBackend(): Promise<RemoteBackend> {
+    if (!localPreviewHandle) {
+      if (!localPreviewStarting) {
+        localPreviewStarting = startBridgeServer({
+          bind: '127.0.0.1',
+          port: 0,
+          token: '',
+          log: (msg) => orca.log(msg)
+        })
+          .then((h) => {
+            localPreviewHandle = h
+            return h
+          })
+          .finally(() => {
+            localPreviewStarting = null
+          })
+      }
+      await localPreviewStarting
+    }
+    return new BridgeClient(`http://127.0.0.1:${localPreviewHandle!.port}`, '', 'Local Mac')
+  }
+
+  let lastPreview: { workspace: WorkspaceInfo; dest: Destination } | null = null
   let warmedPreviewRunId = ''
   let renewingPreview: Promise<void> | null = null
   const previewPump = new PreviewStreamPump({
@@ -250,9 +275,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       orca.panels.post('preview.changed', toJson(state), { panel: panelId })
     },
     onExpired: () => {
-      if (renewingPreview || !lastRemotePreview) return
-      const { workspace, dest } = lastRemotePreview
-      renewingPreview = openRemotePreview(workspace, dest, undefined, false)
+      if (renewingPreview || !lastPreview) return
+      const { workspace, dest } = lastPreview
+      renewingPreview = openHostPreview(workspace, dest, undefined, false)
         .then(() => undefined)
         .catch(() => {
           orca.panels.post('preview.changed', toJson(previewPump.state()))
@@ -277,6 +302,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
   cleanups.add(async () => {
     previewPump.close()
+    if (localPreviewHandle) {
+      const oldLocal = localPreviewHandle
+      localPreviewHandle = null
+      await oldLocal.close().catch(() => undefined)
+    }
     if (bridgeHandle) {
       const old = bridgeHandle
       bridgeHandle = null
@@ -868,7 +898,6 @@ export default function activate(orca: OrcaWorkerApi): void {
         void notify(`${run.scheme} is running on ${run.destinationName}`, workspace.name)
       }
       if (
-        workspace.environment &&
         run.destinationUdid &&
         run.destinationKind &&
         run.platform
@@ -884,13 +913,13 @@ export default function activate(orca: OrcaWorkerApi): void {
           const runTag = `${key}:${run.pid ?? 0}`
           if (phase === 'launching') {
             warmedPreviewRunId = runTag
-            void openRemotePreview(workspace, dest, undefined, false).catch(() => undefined)
+            void openHostPreview(workspace, dest, undefined, false).catch(() => undefined)
           } else if (warmedPreviewRunId === runTag && previewPump.state().active) {
             void openPluginPanel('preview').catch(() => undefined)
           } else {
             warmedPreviewRunId = runTag
-            void openRemotePreview(workspace, dest, undefined, true).then((res) => {
-              if (!res.attached && res.message) orca.log(`remote preview attach: ${res.message}`)
+            void openHostPreview(workspace, dest, undefined, true).then((res) => {
+              if (!res.attached && res.message) orca.log(`preview attach: ${res.message}`)
             })
           }
         }
@@ -1238,7 +1267,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         },
         statusFile,
         logFile,
-        worktreeId: workspace.id
+        worktreeId: workspace.id,
+        openEmulator: false
       },
       outFile
     )
@@ -1298,16 +1328,21 @@ export default function activate(orca: OrcaWorkerApi): void {
     return publish()
   }
 
-  async function openRemotePreview(
+  async function openHostPreview(
     workspace: WorkspaceInfo,
     dest: Destination,
     existingBackend?: RemoteBackend,
     openPanel = true
   ): Promise<{ attached: boolean; previewUrl?: string; message?: string }> {
-    const env = workspace.environment!
-    const backend = existingBackend ?? (await remoteManager.resolve(env).catch(() => null))
+    const env = workspace.environment
+    const hostLabel = env?.name ?? 'Local Mac'
+    const backend =
+      existingBackend ??
+      (env
+        ? await remoteManager.resolve(env).catch(() => null)
+        : await ensureLocalPreviewBackend().catch(() => null))
     if (backend?.preparePreview) {
-      lastRemotePreview = { workspace, dest }
+      lastPreview = { workspace, dest }
       const prep = await backend.preparePreview({
         udid: dest.udid,
         workspaceId: workspace.id,
@@ -1319,7 +1354,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         previewUrl: prep.previewUrl,
         hasMjpeg: prep.hasMjpeg,
         deviceName: dest.name,
-        host: env.name,
+        host: hostLabel,
         platform: dest.platform,
         ...(dest.osFamily ? { osFamily: dest.osFamily } : {}),
         ...(prep.orientation ? { orientation: prep.orientation } : {}),
@@ -1328,7 +1363,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       })
       orca.panels.post('preview.changed', nextState)
       if (openPanel) {
-        // Open the native Device Preview panel directly inside this local Orca window's right sidebar.
+        // Open Angel MobileBridge's Device Preview panel directly inside Orca's right sidebar.
         const opened = await openPluginPanel('preview')
         if (!opened.opened && opened.message) {
           orca.log(`openPluginPanel(preview): ${opened.message}`)
@@ -1343,7 +1378,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return attachEmulator({
       device: dest.udid,
       workspaceId: workspace.id,
-      envId: env.id,
+      ...(env ? { envId: env.id } : {}),
       focus: openPanel
     })
   }
@@ -1370,8 +1405,8 @@ export default function activate(orca: OrcaWorkerApi): void {
           })
         ) {
           const otherWs = runWorkspaces.get(otherKey)
-          if (otherWs?.environment) {
-            await openRemotePreview(
+          if (otherWs) {
+            await openHostPreview(
               otherWs,
               {
                 platform: otherRun.platform,
@@ -1400,8 +1435,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   ): Promise<{ attached: boolean; previewUrl?: string; message?: string }> {
     await restoreRunsReady.catch(() => undefined)
     let workspace: WorkspaceInfo | undefined = runKey ? runWorkspaces.get(runKey) : undefined
-    if (!workspace && runKey && lastRemotePreview && keyOf(lastRemotePreview.workspace) === runKey) {
-      workspace = lastRemotePreview.workspace
+    if (!workspace && runKey && lastPreview && keyOf(lastPreview.workspace) === runKey) {
+      workspace = lastPreview.workspace
     }
     if (!workspace && runKey) {
       const currentFocused = await ensureFocused()
@@ -1493,14 +1528,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         message: 'Live screen preview is supported for iOS/tvOS simulators and Android emulators/phones. Physical iOS/tvOS devices stream console logs only.'
       }
     }
-    if (workspace.environment) {
-      return openRemotePreview(workspace, dest, undefined, focusPanel)
-    }
-    return attachEmulator({
-      device: udid ?? dest.udid,
-      workspaceId: workspace.id,
-      focus: focusPanel
-    })
+    return openHostPreview(workspace, dest, undefined, focusPanel)
   }
 
   // ── Commands ────────────────────────────────────────────────────────────────────────────────
@@ -1749,7 +1777,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     await restoreRunsReady.catch(() => undefined)
     const activeState = previewPump.state()
     let targetWs: WorkspaceInfo | null =
-      activeState.active && lastRemotePreview?.workspace ? lastRemotePreview.workspace : null
+      activeState.active && lastPreview?.workspace ? lastPreview.workspace : null
     if (!targetWs) {
       const currentFocused = await ensureFocused()
       if (currentFocused.environment || focusedProjects.length > 0) {
