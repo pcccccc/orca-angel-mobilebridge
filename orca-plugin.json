@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "angel-mobilebridge",
   "name": "Angel MobileBridge",
-  "version": "0.9.7",
+  "version": "0.9.8",
   "description": "Build, run, and interactively preview iOS, tvOS, and Android apps across local and remote Macs — simulators, foldable iPhone Duo, physical devices, live logs, and one-click AI build fixes.",
   "license": "MIT",
   "engines": {
@@ -162,28 +162,28 @@
   ],
   "cover": {
     "path": "assets/cover.png",
-    "alt": "Angel MobileBridge panels building and interactively previewing an iOS app across local and remote Macs."
+    "alt": "Angel MobileBridge launch console paired with a live iPhone preview and Xcode Device Hub controls across local and remote Macs."
   },
   "screenshots": [
     {
       "path": "assets/screenshot-main.png",
-      "alt": "Angel MobileBridge main panel showing multi-target switching, device picker with physical devices, and build settings.",
-      "caption": "Local & remote builds, one sidebar"
+      "alt": "Angel MobileBridge single-view launch console with opt-in remote Mac discovery bar and compact multi-platform Active Runs.",
+      "caption": "Clean launch console & Active Runs"
     },
     {
       "path": "assets/screenshot-preview.png",
-      "alt": "Interactive Device Preview sidebar with foldable iPhone Duo controls and adaptive LAN/WAN streaming presets.",
+      "alt": "Interactive Device Preview displaying an unfolded iPhone Duo in Book Pose with Device Hub zoom controls and inline live console logs.",
       "caption": "Interactive Device Preview & iPhone Duo"
     },
     {
       "path": "assets/screenshot-remote.png",
-      "alt": "Active runs across local and paired remote Mac hosts with inline live console logs.",
-      "caption": "Live console logs across worktrees"
+      "alt": "Live Android Pixel 9 emulator preview alongside the dedicated Remote Bridge subview for sharing this Mac and connecting paired remote Macs.",
+      "caption": "Android preview & Remote Bridge"
     },
     {
       "path": "assets/screenshot-errors.png",
-      "alt": "Build failure summary with multi-line compiler diagnostics and one-click Fix with AI.",
-      "caption": "One-click Fix with AI"
+      "alt": "Build failure summary with extracted multi-line compiler diagnostics and one-click Fix with AI handoff to the Orca coding agent.",
+      "caption": "Build diagnostics & Fix with AI"
     }
   ]
 }
