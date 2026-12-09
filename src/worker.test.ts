@@ -100,6 +100,9 @@ test('hides the status bar item when the worktree has no Xcode project', async (
     })
     const last = host.callsOf('statusBar.update').at(-1) as { visible: boolean }
     assert.equal(last.visible, false)
+    const previewRes = await worker.request('preview.open', {})
+    assert.equal(previewRes.attached, false)
+    assert.match(previewRes.message ?? '', /No active mobile project/i)
     await worker.deactivate()
   } finally {
     await rm(root, { recursive: true, force: true })

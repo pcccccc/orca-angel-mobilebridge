@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
 import type { Device } from '../types'
-import { availableDevice, chooseDestination, listTargets } from './index'
+import { availableDevice, chooseDestination, listTargets, platformOf } from './index'
 
 const sim: Device = { platform: 'ios', kind: 'simulator', udid: 'A', name: 'iPhone 18', state: 'booted', os: '27.0' }
 const shutSim: Device = { ...sim, udid: 'B', name: 'iPhone 17', state: 'shutdown' }
@@ -35,6 +35,13 @@ test('the worktree destination first, then the last used one, then the first sen
   const mixed = [...devices, tvSim]
   assert.equal(chooseDestination('ios', mixed, 'ribbonworm', sim, sim, 'SkyStreamTVOS'), tvSim)
   assert.equal(chooseDestination('ios', mixed, 'ribbonworm', tvSim, tvSim, 'SkyStream'), sim)
+})
+
+test('platformOf defaults empty/unknown project path to first discovered project or ios (never android)', () => {
+  assert.equal(platformOf(undefined, []), 'ios')
+  assert.equal(platformOf(undefined, [{ platform: 'android', kind: 'gradle', path: '/app', label: 'app' }]), 'android')
+  assert.equal(platformOf('/app/MyApp.xcworkspace', []), 'ios')
+  assert.equal(platformOf('/app/android', []), 'android')
 })
 
 test('listTargets discovers iOS workspace schemes from disk without invoking xcodebuild', async () => {

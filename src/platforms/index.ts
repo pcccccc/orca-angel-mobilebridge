@@ -32,7 +32,8 @@ export async function findProjects(root: string): Promise<ProjectRef[]> {
 export function platformOf(projectPath: string | undefined, projects: readonly ProjectRef[] = []): Platform {
   const known = projects.find((p) => p.path === projectPath)?.platform
   if (known) return known
-  return projectPath && /\.(xcworkspace|xcodeproj)$/.test(projectPath) ? 'ios' : 'android'
+  if (!projectPath) return projects[0]?.platform ?? 'ios'
+  return /\.(xcworkspace|xcodeproj)$/.test(projectPath) ? 'ios' : 'android'
 }
 
 /** Schemes (iOS) or modules (Android), and those that build an app. */

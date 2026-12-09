@@ -2147,9 +2147,7 @@ window.orca.on('theme', ({ colorScheme }) => {
   document.documentElement.classList.toggle('dark', colorScheme !== 'light');
 });
 
-void refreshState(false).then(() => {
-  if (!current || !current.active) void refreshState(true);
-});
+void refreshState(false);
 </script>
 </body>
 </html>

@@ -1472,6 +1472,12 @@ export default function activate(orca: OrcaWorkerApi): void {
         ...(run.destinationOsFamily ? { osFamily: run.destinationOsFamily } : {})
       }
     }
+    if (!dest && !udid && !run && !workspace.environment && focusedProjects.length === 0) {
+      return {
+        attached: false,
+        message: 'No active mobile project or running simulator to preview. Use Choose Simulator to pick one.'
+      }
+    }
     if (!dest) {
       const { devices } = await devicesFor(workspace)
       const platform = platformOf(config?.project, focusedProjects)
