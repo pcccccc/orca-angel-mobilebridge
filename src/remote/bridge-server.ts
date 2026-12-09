@@ -1,8 +1,9 @@
 // HTTP JSON-RPC Bridge Server: when enabled on a remote Mac/Linux Orca host (such as 192.0.2.10),
 // lets a local Orca Desktop's Angel MobileBridge discover projects/devices, run builds natively,
 // and view + control live remote simulators/emulators in an interactive preview stream.
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import {
   createServer,
@@ -29,6 +30,7 @@ import { extractBuildErrors, formatLiveLog, logTail } from '../platforms/ios-par
 import { followCommand, isAlive, readFileTail, stopProcessGroup, workDir } from '../platforms/runner'
 import { isActive, type AppleOsFamily, type Device, type Platform, type RunPhase } from '../types'
 import { AdaptiveStreamController, JpegScaler, readJpegSize, type PreviewQuality } from './jpeg-scaler'
+import { H264AnnexBParser, encodeH264Packet } from './h264'
 import { renderPreviewHtml } from './preview-page'
 import type {
   RemotePreviewOrientation,
@@ -259,6 +261,150 @@ async function resolveAndroidSerial(udidOrAvd: string): Promise<string> {
     // Fall through to raw id.
   }
   return udidOrAvd
+}
+
+async function androidScreenSize(serial: string): Promise<{ width: number; height: number } | null> {
+  const adb = join(sdkDir(), 'platform-tools/adb')
+  if (!existsSync(adb)) return null
+  try {
+    const { stdout } = await exec(adb, ['-s', serial, 'shell', 'wm', 'size'], { timeoutMs: 4_000 })
+    // Prefer "Override size: WxH" if present, else "Physical size: WxH".
+    const override = /Override size:\s*(\d+)x(\d+)/i.exec(stdout)
+    const physical = /Physical size:\s*(\d+)x(\d+)/i.exec(stdout)
+    const hit = override ?? physical
+    if (!hit) return null
+    const width = Number(hit[1])
+    const height = Number(hit[2])
+    return width > 0 && height > 0 ? { width, height } : null
+  } catch {
+    return null
+  }
+}
+
+const ANDROID_KEYCODES: Record<string, number> = {
+  home: 3,
+  back: 4,
+  power: 26,
+  volume_up: 24,
+  volume_down: 25,
+  recents: 187
+}
+
+/** Persistent `adb -s <serial> shell` stdin pool for ~30-60ms Android touch/button injection
+ *  without paying the ~1s `orca` CLI cold-start cost on every tap or swipe. */
+class AndroidShellInputPool {
+  private shells = new Map<
+    string,
+    { proc: ChildProcess; idleTimer?: ReturnType<typeof setTimeout> }
+  >()
+  private sizes = new Map<string, { width: number; height: number; at: number }>()
+
+  private drop(serial: string): void {
+    const entry = this.shells.get(serial)
+    if (!entry) return
+    this.shells.delete(serial)
+    if (entry.idleTimer) clearTimeout(entry.idleTimer)
+    try {
+      entry.proc.stdin?.end()
+      entry.proc.kill('SIGTERM')
+    } catch {
+      // Ignore cleanup errors.
+    }
+  }
+
+  invalidateSize(serial: string): void {
+    this.sizes.delete(serial)
+  }
+
+  private async sizeFor(serial: string): Promise<{ width: number; height: number } | null> {
+    const cached = this.sizes.get(serial)
+    if (cached && Date.now() - cached.at < 30_000) return { width: cached.width, height: cached.height }
+    const dim = await androidScreenSize(serial)
+    if (dim) this.sizes.set(serial, { ...dim, at: Date.now() })
+    return dim
+  }
+
+  private getShell(serial: string): ChildProcess | null {
+    const adb = join(sdkDir(), 'platform-tools/adb')
+    if (!existsSync(adb)) return null
+    let entry = this.shells.get(serial)
+    if (!entry || entry.proc.killed || entry.proc.exitCode !== null || !entry.proc.stdin?.writable) {
+      this.drop(serial)
+      const proc = spawn(adb, ['-s', serial, 'shell'], { stdio: ['pipe', 'ignore', 'ignore'] })
+      proc.on('error', () => this.drop(serial))
+      proc.on('exit', () => {
+        if (this.shells.get(serial)?.proc === proc) this.drop(serial)
+      })
+      entry = { proc }
+      this.shells.set(serial, entry)
+    }
+    if (entry.idleTimer) clearTimeout(entry.idleTimer)
+    entry.idleTimer = setTimeout(() => this.drop(serial), 60_000)
+    ;(entry.idleTimer as { unref?: () => void }).unref?.()
+    return entry.proc
+  }
+
+  private writeLine(serial: string, cmd: string): boolean {
+    const proc = this.getShell(serial)
+    if (!proc?.stdin?.writable) return false
+    try {
+      proc.stdin.write(`${cmd}\n`)
+      return true
+    } catch {
+      this.drop(serial)
+      return false
+    }
+  }
+
+  async tryDispatch(udidOrAvd: string, body: Record<string, unknown>): Promise<boolean> {
+    if (process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI === '1') return false
+    const action = String(body.action ?? '')
+    const serial = await resolveAndroidSerial(udidOrAvd)
+    if (!serial) return false
+    if (action === 'rotate') {
+      this.invalidateSize(serial)
+      return false
+    }
+    if (action === 'button') {
+      const code = ANDROID_KEYCODES[String(body.name ?? '')]
+      if (!code) return false
+      return this.writeLine(serial, `input keyevent ${code}`)
+    }
+    if (action === 'tap') {
+      const x = Math.max(0, Math.min(1, Number(body.x)))
+      const y = Math.max(0, Math.min(1, Number(body.y)))
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return false
+      const dim = await this.sizeFor(serial)
+      if (!dim) return false
+      const px = Math.round(x * dim.width)
+      const py = Math.round(y * dim.height)
+      return this.writeLine(serial, `input tap ${px} ${py}`)
+    }
+    if (action === 'gesture') {
+      const rawPts = Array.isArray(body.points) ? body.points : []
+      if (rawPts.length < 2) return false
+      const first = rawPts[0] as Record<string, unknown>
+      const last = rawPts[rawPts.length - 1] as Record<string, unknown>
+      const x1 = Math.max(0, Math.min(1, Number(first?.x)))
+      const y1 = Math.max(0, Math.min(1, Number(first?.y)))
+      const x2 = Math.max(0, Math.min(1, Number(last?.x)))
+      const y2 = Math.max(0, Math.min(1, Number(last?.y)))
+      if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) return false
+      const dim = await this.sizeFor(serial)
+      if (!dim) return false
+      const durMs = Math.max(80, Math.min(900, Math.round(Number(body.durationMs) || 180)))
+      return this.writeLine(
+        serial,
+        `input swipe ${Math.round(x1 * dim.width)} ${Math.round(y1 * dim.height)} ${Math.round(x2 * dim.width)} ${Math.round(y2 * dim.height)} ${durMs}`
+      )
+    }
+    return false
+  }
+
+  closeAll(): void {
+    for (const serial of [...this.shells.keys()]) this.drop(serial)
+    this.sizes.clear()
+  }
 }
 
 async function captureFramePng(session: PreviewSession): Promise<Buffer> {
@@ -514,6 +660,8 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
   const orientationByUdid = new Map<string, RemotePreviewOrientation>()
   const activeUpstreams = new Set<{ destroy(): void }>()
   const activeScalers = new Set<JpegScaler>()
+  const activeH264Procs = new Set<ChildProcess>()
+  const androidShellInput = new AndroidShellInputPool()
   const ownedPids = new Set<number>()
   let boundPort = config.port
   // Pre-compile the native macOS ImageIO scaler once in the background so streams start hot.
@@ -706,11 +854,16 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
         const orientation = await detectIosSimulatorOrientation(session, orientationByUdid.get(session.udid))
         if (orientation) orientationByUdid.set(session.udid, orientation)
         const androidMjpeg = session.platform === 'android' && process.platform === 'darwin'
+        const androidH264 =
+          session.platform === 'android' &&
+          process.env.ANGEL_MOBILEBRIDGE_DISABLE_H264 !== '1' &&
+          existsSync(join(sdkDir(), 'platform-tools/adb'))
         return {
           attached: attached.attached || Boolean(session.streamUrl),
           ticket: session.ticket,
           previewPath: `/preview/${session.ticket}`,
           hasMjpeg: isHttpStreamUrl(session.streamUrl) || androidMjpeg,
+          ...(androidH264 ? { hasH264: true } : {}),
           ...(orientation ? { orientation } : {}),
           ...(attached.message && !session.streamUrl ? { message: attached.message } : {})
         }
@@ -812,6 +965,169 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
     })()
   }
 
+  function streamAndroidH264(
+    session: PreviewSession,
+    res: ServerResponse,
+    quality: PreviewQuality = 'auto'
+  ): void {
+    const adb = join(sdkDir(), 'platform-tools/adb')
+    if (session.platform !== 'android' || !existsSync(adb)) {
+      sendJson(res, 503, { ok: false, error: 'Android H.264 stream unavailable' })
+      return
+    }
+    let closed = false
+    let currentProc: ChildProcess | null = null
+    let idleFlushTimer: ReturnType<typeof setTimeout> | undefined
+    const startedAt = Date.now()
+    let emittedFrames = 0
+    let consecutiveQuickExits = 0
+
+    const stopProc = () => {
+      if (idleFlushTimer) {
+        clearTimeout(idleFlushTimer)
+        idleFlushTimer = undefined
+      }
+      if (!currentProc) return
+      const p = currentProc
+      currentProc = null
+      activeH264Procs.delete(p)
+      try {
+        p.kill('SIGTERM')
+      } catch {
+        // Ignore already-exited child.
+      }
+    }
+
+    const cleanup = () => {
+      if (closed) return
+      closed = true
+      stopProc()
+    }
+    res.on('close', cleanup)
+
+    const h264Spec = (q: PreviewQuality): { maxLong: number; bitrate: number } => {
+      if (q === 'fast') return { maxLong: 560, bitrate: 2_200_000 }
+      if (q === 'hd' || q === 'full') return { maxLong: 1080, bitrate: 6_000_000 }
+      return { maxLong: 720, bitrate: 4_000_000 }
+    }
+
+    const align16 = (n: number) => Math.max(16, Math.round(n / 16) * 16)
+
+    void (async () => {
+      const serial = await resolveAndroidSerial(session.udid)
+      if (closed || res.destroyed) return
+      const dim = await androidScreenSize(serial)
+      if (closed || res.destroyed) return
+      const spec = h264Spec(quality)
+      let sizeArg: string | undefined
+      if (dim) {
+        const longSide = Math.max(dim.width, dim.height)
+        const scale = longSide > spec.maxLong ? spec.maxLong / longSide : 1
+        sizeArg = `${align16(dim.width * scale)}x${align16(dim.height * scale)}`
+      }
+
+      const startSegment = () => {
+        if (closed || res.destroyed) return
+        const segStartedAt = Date.now()
+        const parser = new H264AnnexBParser()
+        const args = [
+          '-s',
+          serial,
+          'exec-out',
+          'screenrecord',
+          '--output-format=h264',
+          '--bit-rate',
+          String(spec.bitrate),
+          '--time-limit',
+          '180',
+          ...(sizeArg ? ['--size', sizeArg] : []),
+          '-'
+        ]
+        const proc = spawn(adb, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+        currentProc = proc
+        activeH264Procs.add(proc)
+
+        const writeAu = (au: { data: Buffer; keyframe: boolean }) => {
+          if (closed || res.destroyed) return
+          if (!res.headersSent) {
+            res.socket?.setNoDelay(true)
+            res.writeHead(200, {
+              'content-type': 'application/octet-stream',
+              'x-stream-codec': 'h264',
+              'cache-control': 'no-cache, no-store',
+              'x-accel-buffering': 'no',
+              connection: 'keep-alive'
+            })
+          }
+          emittedFrames++
+          consecutiveQuickExits = 0
+          res.write(
+            encodeH264Packet(au.data, {
+              keyframe: au.keyframe,
+              timestampMs: Date.now() - startedAt
+            })
+          )
+        }
+
+        proc.stdout.on('data', (chunk: Buffer) => {
+          if (closed || res.destroyed) return
+          if (idleFlushTimer) {
+            clearTimeout(idleFlushTimer)
+            idleFlushTimer = undefined
+          }
+          for (const au of parser.push(chunk)) writeAu(au)
+          idleFlushTimer = setTimeout(() => {
+            idleFlushTimer = undefined
+            if (closed || res.destroyed) return
+            for (const au of parser.flushIdleTail()) writeAu(au)
+          }, 8)
+          ;(idleFlushTimer as { unref?: () => void }).unref?.()
+        })
+
+        proc.on('error', () => {
+          stopProc()
+          if (!closed && !res.destroyed) {
+            if (!res.headersSent) sendJson(res, 503, { ok: false, error: 'Android H.264 stream failed to start' })
+            else res.end()
+          }
+        })
+
+        proc.on('close', (code) => {
+          if (currentProc === proc) {
+            currentProc = null
+            activeH264Procs.delete(proc)
+          }
+          if (idleFlushTimer) {
+            clearTimeout(idleFlushTimer)
+            idleFlushTimer = undefined
+          }
+          if (closed || res.destroyed) return
+          for (const au of parser.flush(true)) writeAu(au)
+          const elapsed = Date.now() - segStartedAt
+          // If screenrecord never produced a frame or exited quickly repeatedly, let client fall back to MJPEG.
+          if (emittedFrames === 0 || (elapsed < 2_000 && code !== 0)) {
+            consecutiveQuickExits++
+            if (emittedFrames === 0 || consecutiveQuickExits >= 3) {
+              cleanup()
+              if (!res.headersSent) {
+                sendJson(res, 503, { ok: false, error: 'Android screenrecord H.264 unavailable; falling back to MJPEG' })
+              } else {
+                res.end()
+              }
+              return
+            }
+          }
+          // Seamless rotation before/after screenrecord's 180s limit.
+          const retryDelay = elapsed < 2_000 ? 250 : 10
+          const t = setTimeout(() => startSegment(), retryDelay)
+          ;(t as { unref?: () => void }).unref?.()
+        })
+      }
+
+      startSegment()
+    })()
+  }
+
   function proxyMjpegStream(
     session: PreviewSession,
     res: ServerResponse,
@@ -855,7 +1171,8 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
     scaler.setQuality(quality)
     activeScalers.add(scaler)
     const adaptive = quality === 'auto' ? new AdaptiveStreamController() : null
-    const minIntervalMs = () => (adaptive ? adaptive.spec().minIntervalMs : quality === 'full' ? 0 : 50)
+    const minIntervalMs = () =>
+      adaptive ? adaptive.spec().minIntervalMs : quality === 'full' ? 0 : quality === 'fast' ? 22 : 33
 
     let buf: Buffer = Buffer.alloc(0)
     let lastRaw: Buffer | null = null
@@ -1028,7 +1345,7 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
   }
 
   async function handlePreviewRoute(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
-    const match = /^\/preview\/([A-Za-z0-9_-]+)(?:\/(stream|frame\.png|input))?$/.exec(url.pathname)
+    const match = /^\/preview\/([A-Za-z0-9_-]+)(?:\/(stream|h264|frame\.png|input))?$/.exec(url.pathname)
     if (!match) return false
     const ticket = match[1]!
     const sub = match[2]
@@ -1062,6 +1379,11 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
       return true
     }
 
+    if (sub === 'h264' && req.method === 'GET') {
+      streamAndroidH264(session, res, parseStreamQuality(url.searchParams.get('q')))
+      return true
+    }
+
     if (sub === 'frame.png' && req.method === 'GET') {
       const png = await captureFramePng(session)
       res.writeHead(200, {
@@ -1080,7 +1402,11 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
       }
       const text = await readBody(req)
       const parsed = JSON.parse(text || '{}') as Record<string, unknown>
-      await dispatchPreviewInput(session, parsed)
+      const handledFast =
+        session.platform === 'android' ? await androidShellInput.tryDispatch(session.udid, parsed) : false
+      if (!handledFast) {
+        await dispatchPreviewInput(session, parsed)
+      }
       if (parsed.action === 'rotate' && typeof parsed.orientation === 'string') {
         const o = parsed.orientation
         if (o === 'portrait' || o === 'landscape_left' || o === 'landscape_right') {
@@ -1166,6 +1492,15 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
       activeUpstreams.clear()
       for (const sc of activeScalers) sc.close()
       activeScalers.clear()
+      for (const p of activeH264Procs) {
+        try {
+          p.kill('SIGTERM')
+        } catch {
+          // Ignore already-exited child.
+        }
+      }
+      activeH264Procs.clear()
+      androidShellInput.closeAll()
       previewSessions.clear()
       return new Promise((resolveClose) => {
         server.closeAllConnections?.()

@@ -1066,6 +1066,15 @@ let streamKey = '';
 let chunkBuffer = null;
 let drawing = false;
 let queuedFrame = null;
+let batchQueue = [];
+let batchTimer = null;
+let batchDraining = false;
+let lastBatchDrawAt = 0;
+const HAS_WEBCODECS = typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function';
+let h264Decoder = null;
+let h264Codec = '';
+let h264HasKey = false;
+let h264Failed = false;
 let orientation = 'portrait';
 let appliedRotationDeg = 0;
 let lastDuoInner = false;
@@ -1093,13 +1102,17 @@ function updateFpsLabel(mode) {
     : 0;
   const host = displayHost(current && current.host);
   const snap = t('preview.snapshot', null, 'Snapshot');
-  const text = mode === 'mjpeg' ? (fps >= 2 ? host + ' · ' + fps + ' fps' : host) : snap + ' · ' + host;
+  const text = mode === 'h264'
+    ? (fps >= 2 ? 'H.264 · ' + host + ' · ' + fps + ' fps' : 'H.264 · ' + host)
+    : mode === 'mjpeg'
+      ? (fps >= 2 ? host + ' · ' + fps + ' fps' : host)
+      : snap + ' · ' + host;
   if (current) subEl.textContent = text;
   clearTimeout(fpsIdleTimer);
   fpsIdleTimer = setTimeout(() => {
     frameTimes.length = 0;
     if (current && current.active) {
-      subEl.textContent = mode === 'mjpeg' ? host : snap + ' · ' + host;
+      subEl.textContent = mode === 'h264' ? 'H.264 · ' + host : mode === 'mjpeg' ? host : snap + ' · ' + host;
     }
   }, 1800);
 }
@@ -1224,6 +1237,8 @@ function applyState(s) {
     deviceKey = '';
     streamKey = '';
     chunkBuffer = null;
+    clearBatchQueue();
+    resetH264Decoder();
     watchdogStep = 0;
     clearFrameWatchdog();
     syncFrameVisibility();
@@ -1260,6 +1275,9 @@ function applyState(s) {
   }
   if (streamKey && nextStreamKey !== streamKey) {
     chunkBuffer = null;
+    clearBatchQueue();
+    resetH264Decoder();
+    h264Failed = false;
     frameTimes.length = 0;
   }
   deviceKey = nextDeviceKey;
@@ -1271,8 +1289,12 @@ function applyState(s) {
   const isIpad = !isTv && (/\bipad\b/i.test(s.deviceName || '') || (isAndroid && /\btablet\b|\bpad\b/i.test(s.deviceName || '')));
 
   titleEl.textContent = s.deviceName || t('preview.simulators', null, 'Simulator');
-  subEl.textContent = s.mode === 'mjpeg' ? displayHost(s.host) : t('preview.snapshot', null, 'Snapshot') + ' · ' + displayHost(s.host);
-  dot.className = s.mode === 'mjpeg' ? 'dot live' : 'dot poll';
+  subEl.textContent = s.mode === 'h264'
+    ? 'H.264 · ' + displayHost(s.host)
+    : s.mode === 'mjpeg'
+      ? displayHost(s.host)
+      : t('preview.snapshot', null, 'Snapshot') + ' · ' + displayHost(s.host);
+  dot.className = (s.mode === 'mjpeg' || s.mode === 'h264') ? 'dot live' : 'dot poll';
   emptyEl.style.display = 'none';
   bezelWrapEl.classList.add('visible');
   const baseFrameClass = isTv ? 'frame tv' : isIpad ? 'frame ipad' : isAndroid ? 'frame android' : 'frame';
@@ -1313,12 +1335,56 @@ function applyState(s) {
   requestAnimationFrame(() => fitCanvas(false));
 }
 
-function base64ToBlob(b64, mime) {
+function base64ToBytes(b64) {
   const bin = atob(b64);
   const len = bin.length;
   const bytes = new Uint8Array(len);
   for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
-  return new Blob([bytes], { type: mime });
+  return bytes;
+}
+
+function base64ToBlob(b64, mime) {
+  return new Blob([base64ToBytes(b64)], { type: mime });
+}
+
+function clearBatchQueue() {
+  if (batchTimer) {
+    clearTimeout(batchTimer);
+    batchTimer = null;
+  }
+  for (const item of batchQueue) {
+    if (item && item.bitmapPromise) {
+      void item.bitmapPromise.then((bm) => bm && bm.close && bm.close()).catch(() => undefined);
+    }
+  }
+  batchQueue = [];
+}
+
+function resetH264Decoder() {
+  h264Codec = '';
+  h264HasKey = false;
+  if (h264Decoder) {
+    try { h264Decoder.close(); } catch { /* ignore */ }
+    h264Decoder = null;
+  }
+}
+
+function parseAvcCodecFromAnnexB(bytes) {
+  for (let i = 0; i + 7 < bytes.length; i++) {
+    if (bytes[i] === 0 && bytes[i + 1] === 0) {
+      let nalStart = -1;
+      if (bytes[i + 2] === 1) nalStart = i + 3;
+      else if (bytes[i + 2] === 0 && bytes[i + 3] === 1) nalStart = i + 4;
+      if (nalStart >= 0 && nalStart + 3 < bytes.length) {
+        if ((bytes[nalStart] & 0x1f) === 7) {
+          const h = (n) => n.toString(16).padStart(2, '0');
+          return 'avc1.' + h(bytes[nalStart + 1]) + h(bytes[nalStart + 2]) + h(bytes[nalStart + 3]);
+        }
+        i = nalStart;
+      }
+    }
+  }
+  return 'avc1.42c01f';
 }
 
 function logicalRefSize() {
@@ -1446,7 +1512,50 @@ if (typeof ResizeObserver !== 'undefined') {
 }
 window.addEventListener('resize', () => fitCanvas(false));
 
-async function drawBase64Frame(b64, mime, duoInner) {
+function drawVisualSource(source, srcW, srcH, isInner) {
+  const canRotate = !current || (current.platform !== 'android' && current.osFamily !== 'tvos');
+  const baseDeg = canRotate && isInner && srcH > srcW ? 90 : 0;
+  const orientDeg = !canRotate || srcH <= srcW
+    ? 0
+    : orientation === 'landscape_left'
+      ? 90
+      : orientation === 'landscape_right'
+        ? 270
+        : 0;
+  const totalDeg = (baseDeg + orientDeg) % 360;
+  appliedRotationDeg = totalDeg;
+  const swap = totalDeg === 90 || totalDeg === 270;
+  const targetW = swap ? srcH : srcW;
+  const targetH = swap ? srcW : srcH;
+  if (canvasEl.width !== targetW || canvasEl.height !== targetH) {
+    canvasEl.width = targetW;
+    canvasEl.height = targetH;
+    fitCanvas(false);
+  }
+  ctx.save();
+  if (totalDeg === 90) {
+    ctx.translate(targetW, 0);
+    ctx.rotate(Math.PI / 2);
+  } else if (totalDeg === 180) {
+    ctx.translate(targetW, targetH);
+    ctx.rotate(Math.PI);
+  } else if (totalDeg === 270) {
+    ctx.translate(0, targetH);
+    ctx.rotate(-Math.PI / 2);
+  }
+  ctx.drawImage(source, 0, 0);
+  ctx.restore();
+  foldCreaseEl.classList.toggle('horizontal', targetH > targetW);
+  if (!hasFrame) {
+    hasFrame = true;
+    watchdogStep = 0;
+    clearFrameWatchdog();
+    syncFrameVisibility();
+    requestAnimationFrame(() => fitCanvas(false));
+  }
+}
+
+function drawDecodedBitmap(bitmap, b64, mime, duoInner) {
   const prevDuoInner = lastDuoInner;
   const isInner = typeof duoInner === 'boolean' ? duoInner : lastDuoInner;
   lastDuoInner = isInner;
@@ -1456,52 +1565,17 @@ async function drawBase64Frame(b64, mime, duoInner) {
     if (!isInner && hingeAngle > 15) updateHingeUI(0);
     else if (isInner && hingeAngle <= 15) updateHingeUI(180);
   }
-  const blob = base64ToBlob(b64, mime);
-  const bitmap = await createImageBitmap(blob);
   try {
-    const canRotate = !current || (current.platform !== 'android' && current.osFamily !== 'tvos');
-    const baseDeg = canRotate && isInner && bitmap.height > bitmap.width ? 90 : 0;
-    const orientDeg = !canRotate || bitmap.height <= bitmap.width
-      ? 0
-      : orientation === 'landscape_left'
-        ? 90
-        : orientation === 'landscape_right'
-          ? 270
-          : 0;
-    const totalDeg = (baseDeg + orientDeg) % 360;
-    appliedRotationDeg = totalDeg;
-    const swap = totalDeg === 90 || totalDeg === 270;
-    const targetW = swap ? bitmap.height : bitmap.width;
-    const targetH = swap ? bitmap.width : bitmap.height;
-    if (canvasEl.width !== targetW || canvasEl.height !== targetH) {
-      canvasEl.width = targetW;
-      canvasEl.height = targetH;
-      fitCanvas(false);
-    }
-    ctx.save();
-    if (totalDeg === 90) {
-      ctx.translate(targetW, 0);
-      ctx.rotate(Math.PI / 2);
-    } else if (totalDeg === 180) {
-      ctx.translate(targetW, targetH);
-      ctx.rotate(Math.PI);
-    } else if (totalDeg === 270) {
-      ctx.translate(0, targetH);
-      ctx.rotate(-Math.PI / 2);
-    }
-    ctx.drawImage(bitmap, 0, 0);
-    ctx.restore();
-    foldCreaseEl.classList.toggle('horizontal', targetH > targetW);
-    if (!hasFrame) {
-      hasFrame = true;
-      watchdogStep = 0;
-      clearFrameWatchdog();
-      syncFrameVisibility();
-      requestAnimationFrame(() => fitCanvas(false));
-    }
+    drawVisualSource(bitmap, bitmap.width, bitmap.height, isInner);
   } finally {
     bitmap.close();
   }
+}
+
+async function drawBase64Frame(b64, mime, duoInner) {
+  const blob = base64ToBlob(b64, mime);
+  const bitmap = await createImageBitmap(blob);
+  drawDecodedBitmap(bitmap, b64, mime, duoInner);
 }
 
 function scheduleDraw(b64, mime, mode, duoInner) {
@@ -1524,13 +1598,154 @@ function scheduleDraw(b64, mime, mode, duoInner) {
   })();
 }
 
+function pumpBatchQueue() {
+  if (batchDraining || batchTimer || batchQueue.length === 0) return;
+  const next = batchQueue[0];
+  const now = performance.now();
+  const targetGap = next.dtMs > 0 ? Math.min(34, Math.max(10, next.dtMs)) : 0;
+  const wait = lastBatchDrawAt > 0 && targetGap > 0 ? Math.max(0, lastBatchDrawAt + targetGap - now) : 0;
+  if (wait > 3) {
+    batchTimer = setTimeout(() => {
+      batchTimer = null;
+      pumpBatchQueue();
+    }, wait);
+    return;
+  }
+  batchQueue.shift();
+  batchDraining = true;
+  void next.bitmapPromise
+    .then((bitmap) => {
+      if (!bitmap) return;
+      drawDecodedBitmap(bitmap, next.b64, next.mime, next.duoInner);
+      lastBatchDrawAt = performance.now();
+      dot.className = next.mode === 'mjpeg' ? 'dot live' : 'dot poll';
+      updateFpsLabel(next.mode);
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      batchDraining = false;
+      if (batchQueue.length > 0) requestAnimationFrame(pumpBatchQueue);
+    });
+}
+
+function enqueueMjpegBatch(items, mode) {
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (!it || !it.chunk) continue;
+    const mime = it.mime || 'image/jpeg';
+    const bitmapPromise = createImageBitmap(base64ToBlob(it.chunk, mime)).catch(() => null);
+    batchQueue.push({
+      b64: it.chunk,
+      mime,
+      mode: mode || 'mjpeg',
+      duoInner: Boolean(it.duoInner),
+      dtMs: i === 0 ? 0 : Number(it.dtMs) || 18,
+      bitmapPromise
+    });
+  }
+  while (batchQueue.length > 5) {
+    const dropped = batchQueue.shift();
+    if (dropped && dropped.bitmapPromise) {
+      void dropped.bitmapPromise.then((bm) => bm && bm.close && bm.close()).catch(() => undefined);
+    }
+  }
+  if (batchQueue.length > 0 && !batchDraining) {
+    pumpBatchQueue();
+  }
+}
+
+function ensureH264Decoder(codec) {
+  if (!HAS_WEBCODECS || h264Failed) return false;
+  if (h264Decoder && h264Decoder.state === 'configured' && h264Codec === codec) return true;
+  resetH264Decoder();
+  try {
+    h264Decoder = new VideoDecoder({
+      output: (videoFrame) => {
+        try {
+          const w = videoFrame.displayWidth || videoFrame.codedWidth;
+          const h = videoFrame.displayHeight || videoFrame.codedHeight;
+          drawVisualSource(videoFrame, w, h, lastDuoInner);
+          dot.className = 'dot live';
+          updateFpsLabel('h264');
+        } finally {
+          videoFrame.close();
+        }
+      },
+      error: () => {
+        resetH264Decoder();
+        h264Failed = true;
+        void syncSubscription(true, true, true);
+      }
+    });
+    h264Decoder.configure({
+      codec,
+      optimizeForLatency: true,
+      hardwareAcceleration: 'prefer-hardware'
+    });
+    h264Codec = codec;
+    h264HasKey = false;
+    return true;
+  } catch {
+    resetH264Decoder();
+    h264Failed = true;
+    void syncSubscription(true, true, true);
+    return false;
+  }
+}
+
+function feedH264Batch(units) {
+  if (!HAS_WEBCODECS || h264Failed) {
+    void syncSubscription(true, true, true);
+    return;
+  }
+  for (const unit of units) {
+    if (!unit || !unit.data) continue;
+    const bytes = base64ToBytes(unit.data);
+    if (unit.key) {
+      const codec = parseAvcCodecFromAnnexB(bytes);
+      if (!ensureH264Decoder(codec)) return;
+      h264HasKey = true;
+    }
+    if (!h264HasKey || !h264Decoder || h264Decoder.state !== 'configured') continue;
+    if (typeof unit.duoInner === 'boolean') lastDuoInner = unit.duoInner;
+    try {
+      h264Decoder.decode(new EncodedVideoChunk({
+        type: unit.key ? 'key' : 'delta',
+        timestamp: Math.max(0, Math.floor(Number(unit.tsMs) || 0)) * 1000,
+        data: bytes
+      }));
+    } catch {
+      resetH264Decoder();
+      h264Failed = true;
+      void syncSubscription(true, true, true);
+      return;
+    }
+  }
+}
+
 function handlePushedChunk(pkt) {
-  if (!pkt || !pkt.seq || !pkt.chunk) return;
+  if (!pkt || !pkt.seq) return;
+  if (Array.isArray(pkt.h264Batch) && pkt.h264Batch.length > 0) {
+    chunkBuffer = null;
+    feedH264Batch(pkt.h264Batch);
+    return;
+  }
+  if (Array.isArray(pkt.batch) && pkt.batch.length > 0) {
+    chunkBuffer = null;
+    enqueueMjpegBatch(pkt.batch, pkt.mode || 'mjpeg');
+    return;
+  }
+  if (!pkt.chunk) return;
   const total = Math.max(1, Number(pkt.total) || 1);
   const idx = Math.max(0, Number(pkt.idx) || 0);
   const duoInner = Boolean(pkt.duoInner);
   if (total === 1) {
     chunkBuffer = null;
+    if (pkt.mime === 'video/h264') {
+      feedH264Batch([{ seq: pkt.seq, data: pkt.chunk, key: true, tsMs: performance.now(), duoInner }]);
+      return;
+    }
+    if (batchQueue.length > 0) clearBatchQueue();
     scheduleDraw(pkt.chunk, pkt.mime || 'image/jpeg', pkt.mode || 'mjpeg', duoInner);
     return;
   }
@@ -1552,6 +1767,11 @@ function handlePushedChunk(pkt) {
   if (chunkBuffer.received >= chunkBuffer.total) {
     const done = chunkBuffer;
     chunkBuffer = null;
+    if (done.mime === 'video/h264') {
+      feedH264Batch([{ seq: done.seq, data: done.parts.join(''), key: true, tsMs: performance.now(), duoInner: done.duoInner }]);
+      return;
+    }
+    if (batchQueue.length > 0) clearBatchQueue();
     scheduleDraw(done.parts.join(''), done.mime, done.mode, done.duoInner);
   }
 }
@@ -1570,7 +1790,11 @@ function startHeartbeat() {
       stopHeartbeat();
       return;
     }
-    void window.orca.plugin.request('preview.subscribe', { active: true, reset: !hasFrame }, { timeoutMs: 8000 })
+    void window.orca.plugin.request(
+      'preview.subscribe',
+      { active: true, reset: !hasFrame, webCodecs: HAS_WEBCODECS && !h264Failed },
+      { timeoutMs: 8000 }
+    )
       .then((st) => {
         if (st && !st.active && current && current.active) {
           void refreshState(true);
@@ -1580,14 +1804,22 @@ function startHeartbeat() {
   }, 4500);
 }
 
-async function syncSubscription(active, forceReset) {
+async function syncSubscription(active, forceReset, h264Fallback) {
   const want = Boolean(active && current && current.active && document.visibilityState !== 'hidden');
   const needReset = Boolean(want && (forceReset || !hasFrame));
-  if (needReset) chunkBuffer = null;
+  if (needReset) {
+    chunkBuffer = null;
+    clearBatchQueue();
+  }
   try {
     const st = await window.orca.plugin.request(
       'preview.subscribe',
-      { active: want, ...(needReset ? { reset: true } : {}) },
+      {
+        active: want,
+        ...(needReset ? { reset: true } : {}),
+        webCodecs: HAS_WEBCODECS && !h264Failed && !h264Fallback,
+        ...(h264Fallback ? { h264Fallback: true } : {})
+      },
       { timeoutMs: 8000 }
     );
     if (want && st && !st.active) {
@@ -1628,6 +1860,8 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide', () => {
   stopHeartbeat();
   clearFrameWatchdog();
+  clearBatchQueue();
+  resetH264Decoder();
   void window.orca.plugin.request('preview.subscribe', { active: false }, { timeoutMs: 2000 }).catch(() => undefined);
 });
 
@@ -1640,10 +1874,16 @@ async function refreshState(forceAttach) {
     const want = document.visibilityState !== 'hidden';
     // Clear any stale partial chunk BEFORE subscribing so chunks pushed by subscribe are never wiped.
     chunkBuffer = null;
+    clearBatchQueue();
+    resetH264Decoder();
     frameTimes.length = 0;
     const s = await window.orca.plugin.request(
       'preview.subscribe',
-      { active: want, reset: Boolean(want && (forceAttach || !hasFrame)) },
+      {
+        active: want,
+        reset: Boolean(want && (forceAttach || !hasFrame)),
+        webCodecs: HAS_WEBCODECS && !h264Failed
+      },
       { timeoutMs: 15000 }
     );
     applyState(s);
@@ -1657,6 +1897,22 @@ async function refreshState(forceAttach) {
   } catch (e) {
     applyState({ active: false, error: e.message || t('preview.unavailableTitle', null, 'Failed to connect') });
   }
+}
+
+let gestureInFlight = false;
+let pendingGesturePayload = null;
+function sendCoalescedGesture(payload) {
+  if (gestureInFlight) {
+    pendingGesturePayload = payload;
+    return;
+  }
+  gestureInFlight = true;
+  void sendInput(payload).finally(() => {
+    gestureInFlight = false;
+    const next = pendingGesturePayload;
+    pendingGesturePayload = null;
+    if (next) sendCoalescedGesture(next);
+  });
 }
 
 async function sendInput(payload, retried) {
@@ -1775,6 +2031,7 @@ canvasEl.addEventListener('pointerdown', (ev) => {
   drag = {
     startX: ev.clientX,
     startY: ev.clientY,
+    startedAt: Date.now(),
     points: [{ x: pt.x, y: pt.y }],
     lastPx: pt.px,
     lastPy: pt.py
@@ -1812,7 +2069,8 @@ function finishDrag(ev) {
   } else {
     const endPt = pt ? { x: pt.x, y: pt.y } : state.points[state.points.length - 1];
     const pts = state.points.length >= 6 ? [...state.points, endPt] : interpolateSwipe(state.points[0], endPt, 5);
-    void sendInput({ action: 'gesture', points: pts });
+    const durationMs = Math.max(80, Math.min(700, Date.now() - (state.startedAt || Date.now())));
+    sendCoalescedGesture({ action: 'gesture', points: pts, durationMs });
   }
 }
 canvasEl.addEventListener('pointerup', finishDrag);

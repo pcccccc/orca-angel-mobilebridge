@@ -1475,6 +1475,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const nextState = previewPump.setTarget({
         previewUrl: prep.previewUrl,
         hasMjpeg: prep.hasMjpeg,
+        ...(prep.hasH264 ? { hasH264: true } : {}),
         deviceName: dest.name,
         host: hostLabel,
         platform: dest.platform,
@@ -2017,7 +2018,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (active && !previewPump.state().active) {
       await autoAttachRunningPreview().catch(() => undefined)
     }
-    return toJson(previewPump.subscribe(ctx.panel.id, active, Boolean(input?.reset)))
+    return toJson(
+      previewPump.subscribe(ctx.panel.id, active, Boolean(input?.reset), {
+        ...(input?.webCodecs !== undefined ? { webCodecs: Boolean(input.webCodecs) } : {}),
+        ...(input?.h264Fallback ? { h264Fallback: true } : {})
+      })
+    )
   })
   orca.panels.handle('preview.frame', async (input) => toJson(await previewPump.nextFrame(input ?? {})))
   orca.panels.handle('preview.input', async (input) => toJson(await previewPump.sendInput(input ?? {})))

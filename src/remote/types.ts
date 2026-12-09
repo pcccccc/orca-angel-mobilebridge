@@ -16,6 +16,7 @@ export type RemotePreviewResult = {
   attached: boolean
   previewUrl: string
   hasMjpeg: boolean
+  hasH264?: boolean
   orientation?: RemotePreviewOrientation
   message?: string
 }

@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <code>v1.0.2</code> &nbsp;·&nbsp;
+  <code>v1.1.0</code> &nbsp;·&nbsp;
   <code>MIT License</code> &nbsp;·&nbsp;
   <code>iOS · tvOS · Android</code> &nbsp;·&nbsp;
   <code>iPhone Duo</code> &nbsp;·&nbsp;
@@ -26,7 +26,7 @@
   <a href="#gallery">Gallery</a> &nbsp;·&nbsp;
   <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
   <a href="#remote-mac-setup--security">Remote Bridge</a> &nbsp;·&nbsp;
-  <a href="#compatibility-matrix-v102">Compatibility</a> &nbsp;·&nbsp;
+  <a href="#compatibility-matrix-v110">Compatibility</a> &nbsp;·&nbsp;
   <a href="#roadmap">Roadmap</a> &nbsp;·&nbsp;
   <a href="#reference">CLI &amp; Settings</a>
 </p>
@@ -123,7 +123,7 @@ Both **Angel MobileBridge** and **Device Preview** automatically follow Orca Des
 |:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | `en` | `zh` | `zh-Hant` | `ko` | `ja` | `es` | `fr` | `pt` | `ru` | `tr` | `de` |
 
-## Compatibility Matrix (`v1.0.2`)
+## Compatibility Matrix (`v1.1.0`)
 
 | Capability | Status | Notes |
 |---|---|---|
@@ -142,12 +142,12 @@ Both **Angel MobileBridge** and **Device Preview** automatically follow Orca Des
 Planned improvements currently in progress and next up:
 
 ### High-FPS & Low-Latency Streaming (30–60 fps)
-- [ ] **Bypass `panels.post` IPC Ceiling** — Stream binary frames over a local loopback HTTP/WebSocket bridge when permitted by the Orca panel sandbox, eliminating Base64 overhead and the `200 msgs / 10s` IPC cap (`~18 fps` today).
-- [ ] **Hardware H.264 + WebCodecs Pipeline** — Upgrade from per-frame MJPEG to macOS `VideoToolbox` hardware H.264 encoding paired with browser-native `WebCodecs` decoding, slashing WAN/VPN bandwidth from `~8 Mbps` to `~0.5–1.5 Mbps` while pushing `30–60 fps`.
-- [ ] **Persistent Android Video Stream** — Replace per-frame `adb exec-out screencap` (`~4–8 fps`) with a continuous `screenrecord` / `scrcpy-server` H.264 stream for smooth `30–60 fps` Android emulator and device previews.
+- [x] **Micro-Batched `panels.post` Streaming (`v1.1.0`)** — Pack 2–4 MJPEG frames or 1–6 H.264 Access Units per `54 ms` `panels.post` message (0 ms immediate wake after idle), unlocking **30–60 fps** smoothly inside Orca's official `200 msgs / 10s` IPC budget.
+- [x] **Persistent Android H.264 + WebCodecs Pipeline (`v1.1.0`)** — Stream continuous `adb exec-out screenrecord --output-format=h264` with seamless 180s rotation and GPU-accelerated Chromium `VideoDecoder` playback (`30–60 fps` on Android emulators & devices, with automatic MJPEG fallback).
+- [ ] **iOS Hardware H.264 WAN Encoding** — Optional macOS `VideoToolbox` H.264 encoding for ultra-low-bitrate (`0.5–1.5 Mbps`) internet/VPN iOS simulator streaming.
 
 ### Responsive Input & Physical Device Mirroring
-- [ ] **Persistent Touch & Gesture Injection** — Replace per-gesture CLI subprocess spawns with a persistent control channel for low-latency (`<30 ms`) continuous `DOWN → MOVE → UP` drags and scrolling.
+- [x] **Persistent Android Shell Input & Gesture Coalescing (`v1.1.0`)** — Persistent `adb shell` stdin pool cuts Android tap/swipe/button latency from `~1000 ms` to `~30–60 ms`, paired with latest-gesture coalescing in Device Preview.
 - [ ] **Physical Device Screen Mirroring** — Live preview support for USB-connected iPhones (`CoreMediaIO` / `AVFoundation`) and physical Android phones (`scrcpy`).
 - [ ] **Optional Preview Diagnostics HUD** — Toggleable overlay in **Device Preview** showing real-time FPS, round-trip latency (ms), bitrate, and active adaptive tier.
 

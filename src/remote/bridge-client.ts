@@ -120,6 +120,7 @@ export class BridgeClient implements RemoteBackend {
       attached: boolean
       previewPath: string
       hasMjpeg: boolean
+      hasH264?: boolean
       orientation?: RemotePreviewResult['orientation']
       message?: string
     }>(
@@ -131,6 +132,7 @@ export class BridgeClient implements RemoteBackend {
       attached: res.attached,
       previewUrl: `${this.baseUrl}${res.previewPath}`,
       hasMjpeg: res.hasMjpeg,
+      ...(res.hasH264 ? { hasH264: true } : {}),
       ...(res.orientation ? { orientation: res.orientation } : {}),
       ...(res.message ? { message: res.message } : {})
     }

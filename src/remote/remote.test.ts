@@ -9,9 +9,10 @@ import { REMOTE_BRIDGE_ENABLE_CMD } from '../orca-cli'
 import { workDir } from '../platforms/runner'
 import { BridgeClient } from './bridge-client'
 import { startBridgeServer } from './bridge-server'
+import { H264AnnexBParser, H264PacketDecoder, avcCodecFromSps, encodeH264Packet } from './h264'
 import { AdaptiveStreamController } from './jpeg-scaler'
 import { RemoteManager } from './manager'
-import { PreviewStreamPump } from './preview-pump'
+import { PreviewStreamPump, type PreviewFrameChunk } from './preview-pump'
 import { SshClient } from './ssh-client'
 import {
   DEFAULT_BRIDGE_PORT,
@@ -780,5 +781,189 @@ test('CLI parseRequest rejects duplicate fields and REMOTE_BRIDGE_ENABLE_CMD + S
     assert.equal(n2, 'Brewlog')
   } finally {
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('H264AnnexBParser and wire framing assemble keyframes with SPS/PPS and parse codec string', () => {
+  const sps = Buffer.from([0x67, 0x64, 0x00, 0x28, 0xac, 0xd9, 0x40])
+  const pps = Buffer.from([0x68, 0xee, 0x3c, 0x80])
+  const orphanP = Buffer.from([0x41, 0x9a, 0x01, 0x02])
+  const idr = Buffer.from([0x65, 0x88, 0x84, 0x21, 0xaa])
+  const p1 = Buffer.from([0x41, 0x9a, 0x11, 0x22])
+  const sc4 = Buffer.from([0x00, 0x00, 0x00, 0x01])
+  const sc3 = Buffer.from([0x00, 0x00, 0x01])
+
+  assert.equal(avcCodecFromSps(sps), 'avc1.640028')
+
+  const parser = new H264AnnexBParser()
+  const rawStream = Buffer.concat([sc4, orphanP, sc4, sps, sc3, pps, sc4, idr, sc4, p1])
+  // Feed in tiny 5-byte chunks to stress incremental boundary splitting.
+  const units = []
+  for (let i = 0; i < rawStream.length; i += 5) {
+    units.push(...parser.push(rawStream.subarray(i, i + 5)))
+  }
+  units.push(...parser.flushIdleTail())
+
+  // Orphan P-frame before first IDR is dropped; IDR gets SPS+PPS prepended; trailing P-frame flushes cleanly.
+  assert.equal(units.length, 2)
+  assert.equal(units[0]!.keyframe, true)
+  assert.equal(units[0]!.codec, 'avc1.640028')
+  assert.ok(units[0]!.data.includes(sps))
+  assert.ok(units[0]!.data.includes(pps))
+  assert.ok(units[0]!.data.includes(idr))
+  assert.equal(units[1]!.keyframe, false)
+  assert.ok(units[1]!.data.includes(p1))
+
+  // Wire framing round-trip across fragmented chunks.
+  const wire = Buffer.concat([
+    encodeH264Packet(units[0]!.data, { keyframe: true, timestampMs: 120 }),
+    encodeH264Packet(units[1]!.data, { keyframe: false, duoInner: true, timestampMs: 136 })
+  ])
+  const dec = new H264PacketDecoder()
+  const decoded = []
+  for (let i = 0; i < wire.length; i += 7) {
+    decoded.push(...dec.push(wire.subarray(i, i + 7)))
+  }
+  assert.equal(decoded.length, 2)
+  assert.equal(decoded[0]!.keyframe, true)
+  assert.equal(decoded[0]!.timestampMs, 120)
+  assert.ok(decoded[0]!.data.equals(units[0]!.data))
+  assert.equal(decoded[1]!.keyframe, false)
+  assert.equal(decoded[1]!.duoInner, true)
+  assert.equal(decoded[1]!.timestampMs, 136)
+  assert.ok(decoded[1]!.data.equals(units[1]!.data))
+})
+
+test('PreviewStreamPump micro-batches high-FPS MJPEG frames into a single panels.post', async () => {
+  const makeJpeg = (tag: number) => {
+    const body = Buffer.alloc(140, tag)
+    body[0] = 0xff
+    body[1] = 0xd8
+    body[body.length - 2] = 0xff
+    body[body.length - 1] = 0xd9
+    return body
+  }
+  const server = createServer((req, res) => {
+    if (req.url?.startsWith('/preview/t1/stream')) {
+      res.writeHead(200, { 'content-type': 'multipart/x-mixed-replace; boundary=frame' })
+      // Frame 1 immediately, then frames 2-4 in a rapid burst (10ms apart) inside one 54ms pacing window.
+      const send = (tag: number) => {
+        const jpg = makeJpeg(tag)
+        res.write(`--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpg.length}\r\nX-Scaled: 1\r\n\r\n`)
+        res.write(jpg)
+        res.write('\r\n')
+      }
+      send(1)
+      setTimeout(() => send(2), 10)
+      setTimeout(() => send(3), 20)
+      setTimeout(() => send(4), 30)
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const port = (server.address() as { port: number }).port
+  const posts: PreviewFrameChunk[] = []
+  const pump = new PreviewStreamPump({
+    onChunk: (_panel, pkt) => posts.push(pkt)
+  })
+  try {
+    pump.setTarget({
+      previewUrl: `http://127.0.0.1:${port}/preview/t1`,
+      hasMjpeg: true,
+      deviceName: 'iPhone 18 Pro',
+      host: 'Local Mac',
+      platform: 'ios',
+      udid: 'SIM-BATCH',
+      workspaceId: 'ws-batch'
+    })
+    pump.subscribe('panel-batch', true, true)
+    for (let i = 0; i < 40 && posts.length < 2; i++) {
+      await new Promise((r) => setTimeout(r, 15))
+    }
+    const totalFrames = posts.reduce((n, p) => n + (p.batch ? p.batch.length : 1), 0)
+    assert.equal(totalFrames, 4, `expected 4 total frames delivered across ${posts.length} posts`)
+    assert.ok(posts.length <= 2, `expected <= 2 panels.post calls via micro-batching, got ${posts.length}`)
+    assert.ok(
+      posts.some((p) => Array.isArray(p.batch) && p.batch.length >= 2),
+      'expected at least one micro-batched MJPEG post'
+    )
+  } finally {
+    pump.close()
+    await new Promise<void>((r) => server.close(() => r()))
+  }
+})
+
+test('PreviewStreamPump streams H.264 batches for WebCodecs subscribers and falls back cleanly to MJPEG', async () => {
+  const sps = Buffer.from([0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xc0, 0x1f])
+  const pps = Buffer.from([0x00, 0x00, 0x00, 0x01, 0x68, 0xce, 0x3c, 0x80])
+  const idr = Buffer.concat([sps, pps, Buffer.from([0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x99, 0x01])])
+  const p1 = Buffer.from([0x00, 0x00, 0x00, 0x01, 0x41, 0x9a, 0x01, 0x02])
+  const p2 = Buffer.from([0x00, 0x00, 0x00, 0x01, 0x41, 0x9a, 0x03, 0x04])
+  const mjpegFrame = Buffer.alloc(140, 7)
+  mjpegFrame[0] = 0xff
+  mjpegFrame[1] = 0xd8
+  mjpegFrame[mjpegFrame.length - 2] = 0xff
+  mjpegFrame[mjpegFrame.length - 1] = 0xd9
+
+  let mjpegHits = 0
+  const server = createServer((req, res) => {
+    if (req.url?.startsWith('/preview/t2/h264')) {
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'x-stream-codec': 'h264' })
+      res.write(encodeH264Packet(idr, { keyframe: true, timestampMs: 10 }))
+      setTimeout(() => res.write(encodeH264Packet(p1, { keyframe: false, timestampMs: 26 })), 10)
+      setTimeout(() => res.write(encodeH264Packet(p2, { keyframe: false, timestampMs: 42 })), 20)
+      return
+    }
+    if (req.url?.startsWith('/preview/t2/stream')) {
+      mjpegHits++
+      res.writeHead(200, { 'content-type': 'multipart/x-mixed-replace; boundary=frame' })
+      res.write(`--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${mjpegFrame.length}\r\nX-Scaled: 1\r\n\r\n`)
+      res.write(mjpegFrame)
+      res.write('\r\n')
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const port = (server.address() as { port: number }).port
+  const posts: PreviewFrameChunk[] = []
+  const pump = new PreviewStreamPump({
+    onChunk: (_panel, pkt) => posts.push(pkt)
+  })
+  try {
+    pump.setTarget({
+      previewUrl: `http://127.0.0.1:${port}/preview/t2`,
+      hasMjpeg: true,
+      hasH264: true,
+      deviceName: 'Pixel 9',
+      host: 'Local Mac',
+      platform: 'android',
+      udid: 'Pixel_9',
+      workspaceId: 'ws-h264'
+    })
+    const st = pump.subscribe('panel-h264', true, true, { webCodecs: true })
+    assert.equal(st.mode, 'h264')
+    for (let i = 0; i < 40 && posts.reduce((n, p) => n + (p.h264Batch?.length ?? 0), 0) < 3; i++) {
+      await new Promise((r) => setTimeout(r, 15))
+    }
+    const h264Units = posts.flatMap((p) => p.h264Batch ?? [])
+    assert.equal(h264Units.length, 3)
+    assert.equal(h264Units[0]!.key, true)
+    assert.equal(h264Units[1]!.key, false)
+    assert.equal(h264Units[2]!.key, false)
+
+    // Signaling h264Fallback switches seamlessly to MJPEG.
+    const fb = pump.subscribe('panel-h264', true, true, { webCodecs: false, h264Fallback: true })
+    assert.equal(fb.mode, 'mjpeg')
+    for (let i = 0; i < 40 && mjpegHits === 0; i++) {
+      await new Promise((r) => setTimeout(r, 15))
+    }
+    assert.ok(mjpegHits >= 1)
+  } finally {
+    pump.close()
+    await new Promise<void>((r) => server.close(() => r()))
   }
 })

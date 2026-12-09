@@ -4,7 +4,7 @@
 // Compiles once on demand via macOS `/usr/bin/swiftc` into `$TMPDIR/orca-angel-mobilebridge/jpeg-scaler-v2`
 // and falls back transparently to raw passthrough if unavailable.
 import { spawn, type ChildProcessByStdio } from 'node:child_process'
-import { access, rename, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, lstat, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { exec } from '../exec'
@@ -23,10 +23,10 @@ export type AdaptiveTierSpec = {
 }
 
 const ADAPTIVE_TIERS: readonly AdaptiveTierSpec[] = [
-  // Tier 0 (LAN / fast Wi-Fi): 720p motion (~54 KB, 20fps cap) + native Full Retina settle sharpen.
-  { tier: 0, scalePreset: 'auto', minIntervalMs: 50, allowRawSharpen: true },
-  // Tier 1 (moderate WAN / VPN / 5G): 560p motion (~33 KB, ~14fps cap), skip 500 KB raw sharpen bursts.
-  { tier: 1, scalePreset: 'fast', minIntervalMs: 70, allowRawSharpen: false },
+  // Tier 0 (LAN / fast Wi-Fi): 640p motion (~38 KB, ~45fps cap packed in micro-batches) + native Full Retina settle sharpen.
+  { tier: 0, scalePreset: 'auto', minIntervalMs: 22, allowRawSharpen: true },
+  // Tier 1 (moderate WAN / VPN / 5G): 560p motion (~28 KB, ~20fps cap), skip 500 KB raw sharpen bursts.
+  { tier: 1, scalePreset: 'fast', minIntervalMs: 50, allowRawSharpen: false },
   // Tier 2 (congested WAN / cellular / DERP relay): 420p motion (~15 KB, ~9.5fps cap, ~1.1 Mbps).
   { tier: 2, scalePreset: 'low', minIntervalMs: 105, allowRawSharpen: false }
 ]
@@ -120,15 +120,15 @@ type QualitySpec = {
 }
 
 const QUALITY_SPECS: Record<Exclude<ScalePreset, 'full'>, QualitySpec> = {
-  // Balanced 720p (~54 KB, ~12 ms, ~7.8 Mbps at 18fps, 1 single IPC post) during motion;
+  // High-FPS 640p (~38 KB, ~7 ms, 3-4 frames fit in a single 220 KB micro-batched IPC post) during motion;
   // snaps to native Full Retina once the screen settles.
-  auto: { maxPx: 720, quality: 0.68, subsample: 2, minBytes: 75_000 },
-  // Ultra-light 560p (~33 KB, 5 ms, ~4.5 Mbps at 18fps) for internet / VPN / cellular links.
-  fast: { maxPx: 560, quality: 0.62, subsample: 4, minBytes: 45_000 },
+  auto: { maxPx: 640, quality: 0.65, subsample: 2, minBytes: 55_000 },
+  // Ultra-light 560p (~28 KB, 5 ms) for internet / VPN / cellular links.
+  fast: { maxPx: 560, quality: 0.60, subsample: 4, minBytes: 40_000 },
   // Congested WAN / cellular / DERP relay tier (~15 KB, ~1.1 Mbps at 10fps).
   low: { maxPx: 420, quality: 0.50, subsample: 4, minBytes: 22_000 },
-  // Crisp 1080p (~105 KB, ~15 ms, 1 single IPC post) for high-detail inspection.
-  hd: { maxPx: 1080, quality: 0.78, subsample: 2, minBytes: 140_000 }
+  // Crisp 1080p (~100 KB, ~14 ms, 2 frames per IPC post) for high-detail inspection.
+  hd: { maxPx: 1080, quality: 0.76, subsample: 2, minBytes: 120_000 }
 }
 
 const SCALER_VERSION = 'v2'
@@ -202,8 +202,14 @@ async function resolveBinary(): Promise<string | null> {
       const binPath = join(dir, `jpeg-scaler-${SCALER_VERSION}`)
       try {
         await access(binPath)
-        cachedBinaryPath = binPath
-        return binPath
+        const st = await lstat(binPath)
+        const owned = typeof process.getuid !== 'function' || st.uid === process.getuid()
+        if (st.isFile() && !st.isSymbolicLink() && owned) {
+          await chmod(binPath, 0o700).catch(() => undefined)
+          cachedBinaryPath = binPath
+          return binPath
+        }
+        await rm(binPath, { force: true }).catch(() => undefined)
       } catch {
         // Compile once into a temp file and atomically rename into place.
       }
@@ -213,6 +219,7 @@ async function resolveBinary(): Promise<string | null> {
       try {
         await writeFile(srcPath, SWIFT_SOURCE, 'utf8')
         await exec('/usr/bin/swiftc', ['-O', srcPath, '-o', tmpBin], { timeoutMs: 25_000 })
+        await chmod(tmpBin, 0o700)
         await rename(tmpBin, binPath)
         cachedBinaryPath = binPath
         return binPath
