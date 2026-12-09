@@ -203,20 +203,29 @@ async function attachLocalEmulatorStream(
   }
 }
 
+function isHttpStreamUrl(url: string | undefined): url is string {
+  return Boolean(url && /^https?:\/\//i.test(url))
+}
+
 async function resolveAndroidSerial(udidOrAvd: string): Promise<string> {
   const adb = join(sdkDir(), 'platform-tools/adb')
-  if (udidOrAvd.startsWith('emulator-') || udidOrAvd.includes(':') || !udidOrAvd.includes('_')) {
+  if (udidOrAvd.startsWith('emulator-') || udidOrAvd.includes(':')) {
     return udidOrAvd
   }
   try {
     const { stdout } = await exec(adb, ['devices'], { timeoutMs: 5_000 })
+    const serials: string[] = []
     for (const line of stdout.split('\n')) {
-      const m = /^(emulator-\d+)\s+device/.exec(line.trim())
+      const m = /^(\S+)\s+device\b/.exec(line.trim())
       if (!m) continue
-      const { stdout: avdOut } = await exec(adb, ['-s', m[1]!, 'emu', 'avd', 'name'], { timeoutMs: 3_000 }).catch(
+      if (m[1] === udidOrAvd) return udidOrAvd
+      if (m[1]!.startsWith('emulator-')) serials.push(m[1]!)
+    }
+    for (const serial of serials) {
+      const { stdout: avdOut } = await exec(adb, ['-s', serial, 'emu', 'avd', 'name'], { timeoutMs: 3_000 }).catch(
         () => ({ stdout: '' })
       )
-      if (avdOut.trim().split('\n')[0]?.trim() === udidOrAvd) return m[1]!
+      if (avdOut.trim().split('\n')[0]?.trim() === udidOrAvd) return serial
     }
   } catch {
     // Fall through to raw id.
@@ -633,14 +642,16 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
           throw Object.assign(new Error('udid and workspaceId are required'), { status: 400 })
         }
         const attached = await attachLocalEmulatorStream(req.udid, req.workspaceId)
-        const session = findOrCreateSession(req, attached.streamUrl)
+        const httpStreamUrl = isHttpStreamUrl(attached.streamUrl) ? attached.streamUrl : undefined
+        const session = findOrCreateSession(req, httpStreamUrl)
         const orientation = await detectIosSimulatorOrientation(session, orientationByUdid.get(session.udid))
         if (orientation) orientationByUdid.set(session.udid, orientation)
+        const androidMjpeg = session.platform === 'android' && process.platform === 'darwin'
         return {
           attached: attached.attached || Boolean(session.streamUrl),
           ticket: session.ticket,
           previewPath: `/preview/${session.ticket}`,
-          hasMjpeg: Boolean(session.streamUrl),
+          hasMjpeg: isHttpStreamUrl(session.streamUrl) || androidMjpeg,
           ...(orientation ? { orientation } : {}),
           ...(attached.message && !session.streamUrl ? { message: attached.message } : {})
         }
@@ -655,12 +666,103 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
     return 'auto'
   }
 
+  function streamAndroidScreencap(
+    session: PreviewSession,
+    res: ServerResponse,
+    quality: PreviewQuality = 'auto'
+  ): void {
+    const scaler = new JpegScaler()
+    scaler.setQuality(quality === 'full' ? 'hd' : quality)
+    activeScalers.add(scaler)
+    let closed = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let lastRawPng: Buffer | null = null
+    let consecutiveErrors = 0
+
+    const cleanup = () => {
+      if (closed) return
+      closed = true
+      if (timer) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+      activeScalers.delete(scaler)
+      scaler.close()
+    }
+    res.on('close', cleanup)
+
+    const encodeJpeg = (png: Buffer): Promise<Buffer> =>
+      new Promise((resolve) => {
+        scaler.submit(png, (out) => resolve(out))
+      })
+
+    void (async () => {
+      const canScale = await scaler.ready()
+      if (closed || res.destroyed) return
+      if (!canScale) {
+        cleanup()
+        if (!res.headersSent) sendJson(res, 503, { ok: false, error: 'Android MJPEG scaler unavailable; use frame.png' })
+        return
+      }
+      res.socket?.setNoDelay(true)
+      res.writeHead(200, {
+        'content-type': 'multipart/x-mixed-replace; boundary=frame',
+        'cache-control': 'no-cache, no-store',
+        'x-accel-buffering': 'no',
+        connection: 'keep-alive'
+      })
+
+      const step = async () => {
+        if (closed || res.destroyed) return
+        const t0 = Date.now()
+        let nextDelay = 160
+        try {
+          const png = await captureFramePng(session)
+          if (closed || res.destroyed) return
+          consecutiveErrors = 0
+          if (lastRawPng && lastRawPng.length === png.length && lastRawPng.equals(png)) {
+            nextDelay = 240
+          } else {
+            lastRawPng = png
+            const jpeg = await encodeJpeg(png)
+            if (closed || res.destroyed) return
+            if (jpeg.length > 100 && jpeg[0] === 0xff && jpeg[1] === 0xd8) {
+              const hdr =
+                `--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.length}\r\nX-Scaled: 1\r\n\r\n`
+              res.write(hdr)
+              res.write(jpeg)
+              res.write('\r\n')
+            }
+            nextDelay = Math.max(40, 120 - (Date.now() - t0))
+          }
+        } catch {
+          consecutiveErrors++
+          nextDelay = 400
+          if (consecutiveErrors >= 6) {
+            cleanup()
+            if (!res.destroyed) res.end()
+            return
+          }
+        }
+        if (!closed && !res.destroyed) {
+          timer = setTimeout(() => void step(), nextDelay)
+          ;(timer as { unref?: () => void }).unref?.()
+        }
+      }
+      void step()
+    })()
+  }
+
   function proxyMjpegStream(
     session: PreviewSession,
     res: ServerResponse,
     quality: PreviewQuality = 'auto',
     allowReattach = true
   ): void {
+    if (!isHttpStreamUrl(session.streamUrl) && session.platform === 'android') {
+      streamAndroidScreencap(session, res, quality)
+      return
+    }
     const tryReattachOrFail = (status: number, error: string) => {
       if (!allowReattach || res.headersSent || res.destroyed) {
         if (!res.headersSent) sendJson(res, status, { ok: false, error })
@@ -670,7 +772,7 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
       void attachLocalEmulatorStream(session.udid, session.workspaceId)
         .then((reattached) => {
           if (res.destroyed) return
-          if (reattached.streamUrl) {
+          if (isHttpStreamUrl(reattached.streamUrl)) {
             session.streamUrl = reattached.streamUrl
             proxyMjpegStream(session, res, quality, false)
             return
@@ -682,7 +784,7 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
         })
     }
 
-    if (!session.streamUrl) {
+    if (!isHttpStreamUrl(session.streamUrl)) {
       tryReattachOrFail(503, 'MJPEG stream not attached')
       return
     }
@@ -885,7 +987,7 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
         host: hostname().replace(/\.local$/, ''),
         platform: session.platform,
         osFamily: session.osFamily,
-        hasMjpeg: Boolean(session.streamUrl)
+        hasMjpeg: isHttpStreamUrl(session.streamUrl) || (session.platform === 'android' && process.platform === 'darwin')
       })
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',

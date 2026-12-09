@@ -265,6 +265,11 @@ export class JpegScaler {
     void resolveBinary()
   }
 
+  /** Waits for the native macOS ImageIO scaler binary to be ready (false on non-macOS or disabled). */
+  async ready(): Promise<boolean> {
+    return Boolean(await resolveBinary())
+  }
+
   /** Returns true when a raw JPEG should be downscaled under the active preset. */
   shouldScale(jpeg: Buffer): boolean {
     if (this.scalePreset === 'full') return false
