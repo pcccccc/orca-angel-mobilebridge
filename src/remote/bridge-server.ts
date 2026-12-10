@@ -23,6 +23,7 @@ import {
   listDevices,
   listTargets,
   shutdownSimulator,
+  signalFlutterRun,
   startRun,
   summarizeCrashFile
 } from '../platforms'
@@ -30,7 +31,7 @@ import { sdkDir } from '../platforms/android'
 import { createSimulator } from '../platforms/ios'
 import { extractBuildErrors, formatLiveLog, logTail } from '../platforms/ios-parse'
 import { followCommand, isAlive, readFileTail, stopProcessGroup, workDir } from '../platforms/runner'
-import { isActive, type AppleOsFamily, type Device, type Platform, type RunPhase } from '../types'
+import { isActive, type AppleOsFamily, type Device, type DevicePlatform, type Platform, type RunPhase } from '../types'
 import { AdaptiveStreamController, JpegScaler, readJpegSize, type PreviewQuality } from './jpeg-scaler'
 import { H264AnnexBParser, encodeH264Packet } from './h264'
 import { renderPreviewHtml } from './preview-page'
@@ -62,7 +63,7 @@ type PreviewSession = {
   udid: string
   workspaceId: string
   name: string
-  platform: Platform
+  platform: DevicePlatform
   osFamily?: AppleOsFamily
   streamUrl?: string
   createdAt: number
@@ -887,6 +888,21 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
         stopProcessGroup(pid)
         ownedPids.delete(pid)
         return { stopped: true }
+      }
+      case 'run.signal': {
+        const pid = Number(params.pid)
+        const statusFile = String(params.statusFile ?? '')
+        const signal = params.signal === 'hotReload' || params.signal === 'hotRestart' ? params.signal : null
+        if (!Number.isInteger(pid) || pid <= 0 || !signal || !statusFile) {
+          throw Object.assign(new Error('Valid pid, statusFile, and signal are required'), { status: 400 })
+        }
+        if (!ownedPids.has(pid)) {
+          throw Object.assign(new Error('PID is not owned by this Bridge Server'), { status: 403 })
+        }
+        if (!(await isAllowedLogPath(statusFile))) {
+          throw Object.assign(new Error('statusFile is outside Angel MobileBridge logs'), { status: 403 })
+        }
+        return signalFlutterRun(statusFile, pid, signal)
       }
       case 'log.read': {
         const filePath = String(params.path ?? '')

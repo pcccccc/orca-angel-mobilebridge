@@ -9,6 +9,14 @@ import { dirname, join } from 'node:path'
 import { exec, shellQuote } from '../exec'
 import { ANDROID_RUN_SCRIPT } from '../platforms/android'
 import { adbTransport, parseAdbDevices, parseIncludedModules, parseVariants } from '../platforms/android-parse'
+import { FLUTTER_RUN_SCRIPT } from '../platforms/flutter'
+import {
+  formatFlutterConfiguration,
+  isSafeFlutterTarget,
+  parseFlutterConfiguration,
+  parseFlutterFlavorsFromGradle,
+  parsePubspec
+} from '../platforms/flutter-parse'
 import { RUN_SCRIPT as IOS_RUN_SCRIPT, containerFlag } from '../platforms/ios'
 import {
   extractBuildErrors,
@@ -20,7 +28,7 @@ import {
   schemeBuildsApp
 } from '../platforms/ios-parse'
 import { summarizeCrashFile } from '../platforms'
-import type { Device, Platform, ProjectRef, RunPhase } from '../types'
+import type { Device, DevicePlatform, Platform, ProjectRef, RunPhase } from '../types'
 import { isSafeSshTarget, type RemoteBackend, type RemoteRunPollResult, type RemoteRunStartRequest, type RemoteRunStartResult } from './types'
 
 const SSH_UID = typeof process.getuid === 'function' ? String(process.getuid()) : 'user'
@@ -106,6 +114,29 @@ export class SshClient implements RemoteBackend {
 set -e
 ROOT=${qRoot}
 [ -d "$ROOT" ] || exit 0
+# Flutter apps in conventional folders
+for sub in "" app App mobile client flutter frontend apps/mobile apps/flutter packages/app example; do
+  dir="$ROOT"
+  [ -n "$sub" ] && dir="$ROOT/$sub"
+  [ -f "$dir/pubspec.yaml" ] || continue
+  has_main=0
+  for mf in "$dir"/lib/main.dart "$dir"/lib/main_*.dart "$dir"/lib/main-*.dart; do
+    if [ -f "$mf" ]; then has_main=1; break; fi
+  done
+  [ "$has_main" = 1 ] || continue
+  fplats=""
+  if [ -d "$dir/ios/Runner.xcodeproj" ] || [ -d "$dir/ios/Runner.xcworkspace" ] || [ -f "$dir/ios/Podfile" ]; then
+    fplats="ios"
+  fi
+  if [ -f "$dir/android/settings.gradle.kts" ] || [ -f "$dir/android/settings.gradle" ] || [ -f "$dir/android/app/build.gradle.kts" ] || [ -f "$dir/android/app/build.gradle" ]; then
+    if [ -n "$fplats" ]; then fplats="$fplats,android"; else fplats="android"; fi
+  fi
+  [ -n "$fplats" ] || continue
+  pub_b64=$(base64 < "$dir/pubspec.yaml" | tr -d '\\r\\n')
+  rel="."
+  [ -n "$sub" ] && rel="$sub"
+  printf 'FLUTTER\\t%s\\t%s\\t%s\\t%s\\n' "$dir" "$rel" "$fplats" "$pub_b64"
+done
 # iOS/tvOS workspaces and projects in conventional folders
 for sub in "" ios iOS iosApp iOSApp tvos tvOS apple app App mobile/ios apps/ios app/ios client/ios; do
   dir="$ROOT"
@@ -145,34 +176,60 @@ for sub in "" android Android androidApp app App mobile mobile/android apps/andr
 done
 `
     const { stdout } = await this.runRemote(script, 20_000)
-    const ios: ProjectRef[] = []
-    const android: ProjectRef[] = []
+    const flutter: ProjectRef[] = []
+    const rawIos: ProjectRef[] = []
+    const rawAndroid: ProjectRef[] = []
     const seen = new Set<string>()
     for (const line of stdout.split('\n')) {
       if (!line.trim()) continue
-      const [kind, path, label, name] = line.split('\t')
+      const [kind, path, label, col4, col5] = line.split('\t')
       if (!path || !label) continue
       const key = `${kind}:${path.toLowerCase()}`
       if (seen.has(key)) continue
       seen.add(key)
-      if (kind === 'IOS_WS' || kind === 'IOS_PRJ') {
-        ios.push({
+      if (kind === 'FLUTTER') {
+        const yaml = col5 ? Buffer.from(col5, 'base64').toString('utf8') : ''
+        const parsed = parsePubspec(yaml)
+        if (!parsed.hasFlutterSdk) continue
+        const flutterPlatforms = (col4 ?? '')
+          .split(',')
+          .filter((p): p is DevicePlatform => p === 'ios' || p === 'android')
+        if (!flutterPlatforms.length) continue
+        flutter.push({
+          platform: 'flutter',
+          kind: 'flutter',
+          path,
+          label,
+          ...(parsed.name ? { name: parsed.name } : {}),
+          flutterPlatforms
+        })
+      } else if (kind === 'IOS_WS' || kind === 'IOS_PRJ') {
+        rawIos.push({
           platform: 'ios',
           kind: kind === 'IOS_WS' ? 'workspace' : 'project',
           path,
           label
         })
       } else if (kind === 'ANDROID') {
-        android.push({
+        rawAndroid.push({
           platform: 'android',
           kind: 'gradle',
           path,
           label,
-          ...(name ? { name } : {})
+          ...(col4 ? { name: col4 } : {})
         })
       }
     }
+    const insideFlutter = (p: string, sub: 'ios' | 'android') =>
+      flutter.some((f) => {
+        const host = `${f.path}/${sub}`.toLowerCase()
+        const norm = p.toLowerCase()
+        return norm === host || norm.startsWith(`${host}/`)
+      })
+    const ios = rawIos.filter((p) => !insideFlutter(p.path, 'ios'))
+    const android = rawAndroid.filter((p) => !insideFlutter(p.path, 'android'))
     const depthOf = (p: ProjectRef) => (p.label === '.' ? 0 : p.label.split('/').length)
+    flutter.sort((a, b) => depthOf(a) - depthOf(b) || a.label.localeCompare(b.label))
     ios.sort(
       (a, b) =>
         depthOf(a) - depthOf(b) ||
@@ -180,10 +237,25 @@ done
         a.label.localeCompare(b.label)
     )
     android.sort((a, b) => depthOf(a) - depthOf(b) || a.label.localeCompare(b.label))
-    return [...ios, ...android]
+    return [...flutter, ...ios, ...android]
   }
 
   async listTargets(platform: Platform, project: string): Promise<{ schemes: string[]; appSchemes: string[] }> {
+    if (platform === 'flutter') {
+      const qProj = shellQuote(project)
+      const script = `
+PROJ=${qProj}
+for f in "$PROJ"/lib/main.dart "$PROJ"/lib/main_*.dart "$PROJ"/lib/main-*.dart; do
+  [ -f "$f" ] || continue
+  printf 'lib/%s\\n' "$(basename "$f")"
+done
+`
+      const { stdout } = await this.runRemote(script, 15_000)
+      const targets = [...new Set(stdout.split('\n').map((l) => l.trim()).filter((t) => isSafeFlutterTarget(t)))].sort(
+        (a, b) => Number(b === 'lib/main.dart') - Number(a === 'lib/main.dart') || a.localeCompare(b)
+      )
+      return { schemes: targets, appSchemes: targets }
+    }
     if (platform === 'android') {
       const qProj = shellQuote(project)
       const script = `
@@ -266,6 +338,28 @@ fi
   }
 
   async listConfigurations(platform: Platform, project: string, target?: string): Promise<string[]> {
+    if (platform === 'flutter') {
+      const qProj = shellQuote(project)
+      const script = `
+PROJ=${qProj}
+printf '===PUBSPEC===\\n'
+[ -f "$PROJ/pubspec.yaml" ] && cat "$PROJ/pubspec.yaml"
+printf '\\n===GRADLE===\\n'
+if [ -f "$PROJ/android/app/build.gradle.kts" ]; then cat "$PROJ/android/app/build.gradle.kts"
+elif [ -f "$PROJ/android/app/build.gradle" ]; then cat "$PROJ/android/app/build.gradle"
+fi
+`
+      const { stdout } = await this.runRemote(script, 15_000)
+      const [pubPart = '', gradlePart = ''] = stdout.split('===GRADLE===')
+      const pubText = pubPart.replace(/^[\s\S]*?===PUBSPEC===\n?/, '')
+      const parsed = pubText ? parsePubspec(pubText) : undefined
+      const flavors = parseFlutterFlavorsFromGradle(gradlePart)
+      if (parsed?.defaultFlavor && !flavors.includes(parsed.defaultFlavor)) flavors.unshift(parsed.defaultFlavor)
+      const modes = ['debug', 'profile', 'release'] as const
+      if (!flavors.length) return [...modes]
+      const flavored = flavors.flatMap((fl) => modes.map((m) => formatFlutterConfiguration(m, fl)))
+      return parsed?.defaultFlavor ? [...flavored, ...modes] : [...modes, ...flavored]
+    }
     if (platform !== 'android') return ['Debug', 'Release']
     if (!target) return ['debug', 'release']
     const rel = target.replace(/^:/, '').replace(/:/g, '/')
@@ -404,7 +498,7 @@ fi
     return udid
   }
 
-  async shutdownSimulator(platform: Platform, udid: string): Promise<void> {
+  async shutdownSimulator(platform: DevicePlatform, udid: string): Promise<void> {
     if (!udid || udid.length > 128 || udid.startsWith('-') || !/^[A-Za-z0-9._:@-]+$/.test(udid)) {
       throw new Error('Invalid simulator identifier')
     }
@@ -446,30 +540,43 @@ OUT=$(xcrun simctl shutdown ${qUdid} 2>&1) || {
 
   async startRun(request: RemoteRunStartRequest): Promise<RemoteRunStartResult> {
     const hash = createHash('sha1').update(request.workspacePath).digest('hex').slice(0, 12)
+    const isFlutter = request.platform === 'flutter'
     const isAndroid = request.platform === 'android'
-    const scriptName = isAndroid ? 'android-run.sh' : 'ios-run.sh'
-    const scriptBody = isAndroid ? ANDROID_RUN_SCRIPT : IOS_RUN_SCRIPT
+    const scriptName = isFlutter ? 'flutter-run.sh' : isAndroid ? 'android-run.sh' : 'ios-run.sh'
+    const scriptBody = isFlutter ? FLUTTER_RUN_SCRIPT : isAndroid ? ANDROID_RUN_SCRIPT : IOS_RUN_SCRIPT
     const scriptB64 = Buffer.from(scriptBody, 'utf8').toString('base64')
-    const cwd = isAndroid ? request.config.project : dirname(request.config.project)
+    const cwd = isFlutter || isAndroid ? request.config.project : dirname(request.config.project)
     const openFlag = request.openEmulator ? '1' : '0'
-    const runArgs = isAndroid
+    const needsSdkJdk = isAndroid || isFlutter
+    const parsedFlutterCfg = isFlutter ? parseFlutterConfiguration(request.config.configuration) : null
+    const runArgs = isFlutter
       ? [
+          request.config.destination.platform,
           request.config.destination.kind,
           request.config.destination.udid,
           request.config.project,
-          request.config.scheme,
-          request.config.configuration,
+          isSafeFlutterTarget(request.config.scheme) ? request.config.scheme : 'lib/main.dart',
+          formatFlutterConfiguration(parsedFlutterCfg!.mode, parsedFlutterCfg!.flavor),
           openFlag
         ]
-      : [
-          request.config.destination.kind,
-          request.config.destination.udid,
-          containerFlag(request.config.project),
-          request.config.project,
-          request.config.scheme,
-          request.config.configuration,
-          openFlag
-        ]
+      : isAndroid
+        ? [
+            request.config.destination.kind,
+            request.config.destination.udid,
+            request.config.project,
+            request.config.scheme,
+            request.config.configuration,
+            openFlag
+          ]
+        : [
+            request.config.destination.kind,
+            request.config.destination.udid,
+            containerFlag(request.config.project),
+            request.config.project,
+            request.config.scheme,
+            request.config.configuration,
+            openFlag
+          ]
 
     const quotedArgs = runArgs.map(shellQuote).join(' ')
     const qCwd = shellQuote(cwd)
@@ -500,7 +607,7 @@ kill "$TAIL" 2>/dev/null
 FOLLOW_EOF
 chmod 700 "$WDIR/follow.sh"
 cd ${qCwd}
-if [ "${isAndroid ? '1' : '0'}" = "1" ]; then
+if [ "${needsSdkJdk ? '1' : '0'}" = "1" ]; then
   SDK="\${ANDROID_HOME:-\${ANDROID_SDK_ROOT:-}}"
   if [ -z "$SDK" ]; then
     [ -d "$HOME/Library/Android/sdk" ] && SDK="$HOME/Library/Android/sdk"
@@ -612,6 +719,37 @@ ${liveSnippet}`
   async stopRun(pid: number): Promise<void> {
     if (!Number.isFinite(pid) || pid <= 0) return
     await this.runRemote(`kill -TERM -- -${pid} 2>/dev/null || kill -TERM ${pid} 2>/dev/null || true`, 10_000)
+  }
+
+  async signalFlutter(params: {
+    statusFile: string
+    pid: number
+    signal: 'hotReload' | 'hotRestart'
+  }): Promise<{ ok: boolean; message: string }> {
+    const pid = Math.floor(params.pid)
+    if (!Number.isFinite(pid) || pid <= 0) return { ok: false, message: 'Flutter app is not running' }
+    const sig = params.signal === 'hotReload' ? 'USR1' : 'USR2'
+    const qPidFile = shellQuote(`${params.statusFile}.flutter.pid`)
+    const script = `
+if ! kill -0 ${pid} 2>/dev/null; then printf 'ERR:not_running\\n'; exit 0; fi
+[ -s ${qPidFile} ] || { printf 'ERR:not_ready\\n'; exit 0; }
+FPID="$(tr -dc '0-9' < ${qPidFile})"
+[ -n "$FPID" ] && kill -0 "$FPID" 2>/dev/null || { printf 'ERR:not_ready\\n'; exit 0; }
+PGID="$(ps -o pgid= -p "$FPID" 2>/dev/null | tr -d ' ')"
+if [ "$PGID" != "${pid}" ]; then printf 'ERR:mismatch\\n'; exit 0; fi
+if kill -${sig} "$FPID" 2>/dev/null; then printf 'OK\\n'; else printf 'ERR:signal_failed\\n'; fi
+`
+    const { stdout } = await this.runRemote(script, 10_000)
+    if (stdout.includes('OK')) {
+      return {
+        ok: true,
+        message: params.signal === 'hotReload' ? 'Hot reload triggered' : 'Hot restart triggered'
+      }
+    }
+    if (stdout.includes('ERR:not_ready')) {
+      return { ok: false, message: 'Hot Reload is not ready yet (only available in debug mode once running)' }
+    }
+    return { ok: false, message: 'Flutter app is not running' }
   }
 
   async readFile(path: string, maxBytes = 512 * 1024): Promise<string> {

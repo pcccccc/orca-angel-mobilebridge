@@ -299,18 +299,63 @@ wt_sel() {
   esac
 }
 
+is_sim_booted() {
+  xcrun simctl list devices 2>/dev/null | grep -F "$1" | grep -q "(Booted)"
+}
+boot_ios_sim() {
+  local sim_id="$1"
+  if is_sim_booted "$sim_id"; then
+    return 0
+  fi
+  step "Booting simulator"
+  local boot_out=""
+  boot_out=$(xcrun simctl boot "$sim_id" 2>&1) || {
+    case "$boot_out" in
+      *"current state: Booted"*) ;;
+      *)
+        printf '%s\n' "$boot_out" >> "$LOG"
+        local reason
+        reason=$(printf '%s\n' "$boot_out" | grep -v '^[[:space:]]*$' | tail -n 1)
+        if [ -n "$reason" ]; then fail "Could not boot the simulator: $reason"; else fail "Could not boot the simulator"; fi
+        ;;
+    esac
+  }
+  local bs_log="$LOG.bootstatus"
+  : > "$bs_log"
+  xcrun simctl bootstatus "$sim_id" > "$bs_log" 2>&1 &
+  local bs_pid=$!
+  local waited=0
+  while kill -0 "$bs_pid" 2>/dev/null; do
+    if [ "$waited" -ge 45 ]; then
+      kill "$bs_pid" 2>/dev/null || true
+      wait "$bs_pid" 2>/dev/null || true
+      if is_sim_booted "$sim_id"; then
+        printf '  Simulator is booted (continuing after bootstatus timeout)\n'
+        rm -f "$bs_log"
+        return 0
+      fi
+      cat "$bs_log" >> "$LOG"
+      rm -f "$bs_log"
+      fail "Timed out booting the simulator"
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  local bs_rc=0
+  wait "$bs_pid" || bs_rc=$?
+  if [ "$bs_rc" -ne 0 ] && ! is_sim_booted "$sim_id"; then
+    cat "$bs_log" >> "$LOG"
+    local reason
+    reason=$(grep -v '^[[:space:]]*$' "$bs_log" | tail -n 1)
+    rm -f "$bs_log"
+    if [ -n "$reason" ]; then fail "Could not boot the simulator: $reason"; else fail "Could not boot the simulator"; fi
+  fi
+  rm -f "$bs_log"
+}
+
 if [ "$KIND" = simulator ]; then
   status preparing
-  step "Booting simulator"
-  BOOT_OUT=$(xcrun simctl bootstatus "$UDID" -b 2>&1) || {
-    printf '%s\n' "$BOOT_OUT" >> "$LOG"
-    BOOT_REASON=$(printf '%s\n' "$BOOT_OUT" | grep -v '^[[:space:]]*$' | tail -n 1)
-    if [ -n "$BOOT_REASON" ]; then
-      fail "Could not boot the simulator: $BOOT_REASON"
-    else
-      fail "Could not boot the simulator"
-    fi
-  }
+  boot_ios_sim "$UDID"
 fi
 
 status building

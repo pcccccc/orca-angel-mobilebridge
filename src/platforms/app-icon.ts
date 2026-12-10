@@ -252,7 +252,12 @@ export async function findAppIcon(root: string, platform: Platform): Promise<str
   const key = `${platform}:${root}`
   if (iconCache.has(key)) return iconCache.get(key) ?? undefined
   try {
-    const file = platform === 'android' ? await findAndroidIconFile(root) : await findIosIconFile(root)
+    const file =
+      platform === 'android'
+        ? await findAndroidIconFile(root)
+        : platform === 'flutter'
+          ? (await findIosIconFile(root)) ?? (await findAndroidIconFile(root))
+          : await findIosIconFile(root)
     const uri = file ? await encodeIconDataUri(file, root) : null
     cacheSet(key, uri)
     return uri ?? undefined

@@ -1,12 +1,12 @@
 // Shared contract for executing Angel MobileBridge actions against a remote Orca host,
 // whether through a dual-plugin HTTP Bridge Server or the SSH ControlMaster fallback.
-import type { AppleOsFamily, Destination, Device, Platform, ProjectRef, RemoteEnvironment, RemoteTransportKind, WorkspaceConfig } from '../types'
+import type { AppleOsFamily, Destination, Device, DevicePlatform, Platform, ProjectRef, RemoteEnvironment, RemoteTransportKind, WorkspaceConfig } from '../types'
 
 export type RemotePreviewRequest = {
   udid: string
   workspaceId: string
   name?: string
-  platform: Platform
+  platform: DevicePlatform
   osFamily?: AppleOsFamily
 }
 
@@ -58,8 +58,9 @@ export interface RemoteBackend {
   listConfigurations(platform: Platform, project: string, target?: string): Promise<string[]>
   listDevices(): Promise<{ devices: Device[]; error?: string }>
   createSimulator(name: string, base: Device): Promise<string>
-  shutdownSimulator(platform: Platform, udid: string): Promise<void>
+  shutdownSimulator(platform: DevicePlatform, udid: string): Promise<void>
   startRun(request: RemoteRunStartRequest): Promise<RemoteRunStartResult>
+  signalFlutter?(params: { statusFile: string; pid: number; signal: 'hotReload' | 'hotRestart' }): Promise<{ ok: boolean; message: string }>
   pollRun(params: {
     pid?: number
     statusFile: string

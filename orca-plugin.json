@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "angel-mobilebridge",
   "name": "Angel MobileBridge",
-  "version": "1.1.1",
-  "description": "Build, run, and interactively preview iOS, tvOS, and Android apps across local and remote Macs — simulators, foldable iPhone Duo, physical devices, live logs, and one-click AI build fixes.",
+  "version": "1.1.2",
+  "description": "Build, run, and interactively preview iOS, tvOS, Android, and Flutter apps (Xcode, Gradle, Flutter Hot Reload) across local and remote Macs — simulators, emulators, foldable iPhone Duo, physical devices, live logs, and one-click AI build fixes.",
   "author": {
     "name": "pcccccc"
   },

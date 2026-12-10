@@ -76,13 +76,13 @@ export async function removeCliSymlink(
 
 /** The request a `mobilebridge` invocation leaves: one `key<TAB>value` per line. */
 export type CliRequest = {
-  cmd: 'run' | 'stop' | 'status' | 'devices' | 'bridge'
+  cmd: 'run' | 'stop' | 'status' | 'devices' | 'bridge' | 'reload' | 'restart'
   cwd?: string
   device?: string // present (maybe empty) with --device
   simulator?: string // present (maybe empty) with --simulator
   scheme?: string
   configuration?: string
-  platform?: 'ios' | 'android'
+  platform?: 'ios' | 'android' | 'flutter'
   bridgeAction?: 'status' | 'enable' | 'disable'
   token?: string
   port?: string
@@ -101,12 +101,24 @@ export function parseRequest(text: string): CliRequest | null {
     fields[key] = line.slice(tab + 1)
   }
   const cmd = fields.cmd
-  if (cmd !== 'run' && cmd !== 'stop' && cmd !== 'status' && cmd !== 'devices' && cmd !== 'bridge') return null
+  if (
+    cmd !== 'run' &&
+    cmd !== 'stop' &&
+    cmd !== 'status' &&
+    cmd !== 'devices' &&
+    cmd !== 'bridge' &&
+    cmd !== 'reload' &&
+    cmd !== 'restart'
+  ) {
+    return null
+  }
   const request: CliRequest = { cmd }
   for (const key of ['cwd', 'device', 'simulator', 'scheme', 'configuration', 'token', 'port', 'bind', 'showToken'] as const) {
     if (key in fields) request[key] = fields[key]
   }
-  if (fields.platform === 'ios' || fields.platform === 'android') request.platform = fields.platform
+  if (fields.platform === 'ios' || fields.platform === 'android' || fields.platform === 'flutter') {
+    request.platform = fields.platform
+  }
   if (fields.bridgeAction === 'status' || fields.bridgeAction === 'enable' || fields.bridgeAction === 'disable') {
     request.bridgeAction = fields.bridgeAction
   }
@@ -122,23 +134,26 @@ usage() {
   cat << 'USAGE'
 Usage: mobilebridge <command> [options]
 
-Builds and runs the iOS, tvOS or Android app of the Orca worktree you are in, through Angel MobileBridge:
+Builds and runs the iOS, tvOS, Android or Flutter app of the Orca worktree you are in, through Angel MobileBridge:
 the run shows up in Orca's panel and status bar, and this command reports how it went.
 
 Commands:
   run        Build, install and launch. Exits once the app is running (or the run failed).
   status     The worktree's current run.
   stop       Stop the worktree's run: the build, or the app it launched.
+  reload     Trigger Flutter Hot Reload on the worktree's running Flutter debug app.
+  restart    Trigger Flutter Hot Restart on the worktree's running Flutter debug app.
   devices    List the simulators, emulators and phones you can run on.
   bridge     Manage this host's Remote Bridge Server (status | enable | disable).
 
 Options for run:
-  --ios, --android       Which app, when the worktree has both (default: the one chosen in Orca).
+  --ios, --android, --flutter
+                         Which app, when the worktree has multiple (default: the one chosen in Orca).
   --device [NAME]        On a phone: the first connected one, or the one whose name has NAME.
   --simulator [NAME]     On a simulator (iOS/tvOS) or emulator (Android): a running one, or the one
                          whose name has NAME.
-  --scheme NAME          iOS/tvOS: the Xcode scheme. Android: the app module, such as :app.
-  --configuration NAME   iOS/tvOS: Debug or Release. Android: the build variant, such as debug.
+  --scheme NAME          iOS/tvOS: Xcode scheme. Android: app module (:app). Flutter: entry (lib/main.dart).
+  --configuration NAME   iOS/tvOS: Debug/Release. Android: variant (debug). Flutter: debug/profile/release or flavor:mode.
   --follow               Print the build output as it goes (default: one line per step).
   --no-wait              Start the run and exit at once.
   What you pass becomes the worktree's choice in Orca's panel as well.
@@ -203,7 +218,7 @@ ask() {
 CMD="$1"
 shift
 case "$CMD" in
-  run | status | stop | devices | bridge) ;;
+  run | status | stop | reload | restart | devices | bridge) ;;
   -h | --help | help) usage; exit 0 ;;
   *) usage >&2; exit 4 ;;
 esac
@@ -235,6 +250,7 @@ while [ $# -gt 0 ]; do
     --configuration) [ $# -ge 2 ] || die "--configuration needs a name"; CONFIG_ARG="$2"; shift ;;
     --ios) PLATFORM=ios ;;
     --android) PLATFORM=android ;;
+    --flutter) PLATFORM=flutter ;;
     --follow) FOLLOW=1 ;;
     --no-wait) WAIT=0 ;;
     --token) [ $# -ge 2 ] || die "--token needs a value"; BRIDGE_TOKEN="$2"; shift ;;
@@ -252,7 +268,7 @@ ask
 
 case "$CMD" in
   devices) say "$DEVICES"; exit 0 ;;
-  stop) say "$MESSAGE"; exit 0 ;;
+  stop | reload | restart) say "$MESSAGE"; exit 0 ;;
   bridge) say "$MESSAGE"; exit 0 ;;
   status)
     say "$WORKSPACE: $PHASE_LABEL"

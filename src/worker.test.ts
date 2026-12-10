@@ -825,3 +825,100 @@ test('per-env remote discovery, dismissal, auto-setup isolation, bridge.toggle, 
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('Flutter project discovery, iOS/Android preview destination sync, and Hot Reload / Hot Restart signals work end-to-end', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mobilebridge-flutter-wt-'))
+  const prevRunner = process.env.ANGEL_MOBILEBRIDGE_RUNNER
+  const prevDisableCli = process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI
+  const sigRunner = join(fakeRunnerDir, 'flutter-sig-runner.sh')
+  await writeFile(
+    sigRunner,
+    `#!/bin/bash
+STATUS="$1"
+echo "$$" > "$STATUS.flutter.pid"
+trap 'echo USR1 >> "$STATUS.signals"' USR1
+trap 'echo USR2 >> "$STATUS.signals"' USR2
+trap 'echo stopped > "$STATUS"; exit 0' INT TERM
+echo running > "$STATUS"
+while true; do sleep 0.1; done
+`,
+    { mode: 0o755 }
+  )
+  try {
+    process.env.ANGEL_MOBILEBRIDGE_RUNNER = sigRunner
+    process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI = '1'
+    await writeFile(
+      join(root, 'pubspec.yaml'),
+      'name: demo_flutter\ndependencies:\n  flutter:\n    sdk: flutter\n'
+    )
+    await mkdir(join(root, 'lib'), { recursive: true })
+    await writeFile(join(root, 'lib', 'main.dart'), 'void main() {}\n')
+    await writeFile(join(root, 'lib', 'main_dev.dart'), 'void main() {}\n')
+    await mkdir(join(root, 'ios', 'Runner.xcodeproj'), { recursive: true })
+    await mkdir(join(root, 'android', 'app'), { recursive: true })
+    await writeFile(join(root, 'android', 'settings.gradle'), 'rootProject.name = "android"\ninclude(":app")\n')
+    await writeFile(join(root, 'android', 'app', 'build.gradle'), 'plugins { id "com.android.application" }\n')
+
+    const worker = await mountWorker(main, {
+      host: hostFor(root, { 'terminal.create': { terminalId: 'term-fl' } }),
+      events: ['workspace.changed']
+    })
+    const initial = await worker.request('state.get')
+    assert.equal(initial.projects.length, 1)
+    assert.equal(initial.projects[0]?.platform, 'flutter')
+    assert.equal(initial.projects[0]?.name, 'demo_flutter')
+    assert.deepEqual(initial.projects[0]?.flutterPlatforms, ['ios', 'android'])
+    assert.equal(initial.config.configuration, 'debug')
+
+    const listed = await worker.request('schemes.list', {})
+    assert.deepEqual(listed.appSchemes, ['lib/main.dart', 'lib/main_dev.dart'])
+    assert.deepEqual(listed.configurations, ['debug', 'profile', 'release'])
+
+    const started = await worker.request('run')
+    assert.equal(started.run.platform, 'flutter')
+    assert.equal(started.run.destinationPlatform, 'ios')
+    assert.equal(started.run.hotReloadSupported, true)
+    assert.equal(started.run.scheme, 'demo_flutter')
+
+    await until(async () => (await worker.request('state.get')).run.phase === 'running', 5_000)
+    const runningState = await worker.request('state.get')
+    const sigLogPath = `${runningState.run.statusPath!}.signals`
+
+    const reloadRes = await worker.request('flutter.signal', { signal: 'hotReload' })
+    assert.equal(reloadRes.ok, true)
+    const restartRes = await worker.request('flutter.signal', { signal: 'hotRestart' })
+    assert.equal(restartRes.ok, true)
+    await until(async () => {
+      const content = await (await import('node:fs/promises')).readFile(sigLogPath, 'utf8').catch(() => '')
+      return content.includes('USR1') && content.includes('USR2')
+    }, 3_000)
+
+    // CLI reload/restart also work against the running Flutter worktree.
+    await until(async () => (await readdir(join(process.env.ANGEL_MOBILEBRIDGE_WORKDIR!, 'requests'))).includes('.alive'))
+    const cliReload = await mobilebridge(root, 'reload')
+    assert.equal(cliReload.code, 0, cliReload.out)
+    assert.match(cliReload.out, /Hot reload triggered/)
+
+    await worker.request('stop', {})
+
+    // Device Preview switcher can sync an Android emulator directly onto a Flutter worktree!
+    const switched = await worker.request('preview.open', {
+      udid: 'Pixel_9',
+      focusPanel: false,
+      syncDestination: true
+    })
+    assert.equal(switched.attached, true)
+    assert.equal(switched.syncedDestination, true)
+    const afterSync = await worker.request('state.get')
+    assert.equal(afterSync.config.destination?.platform, 'android')
+    assert.equal(afterSync.config.destination?.udid, 'Pixel_9')
+
+    await worker.deactivate()
+  } finally {
+    if (prevRunner === undefined) delete process.env.ANGEL_MOBILEBRIDGE_RUNNER
+    else process.env.ANGEL_MOBILEBRIDGE_RUNNER = prevRunner
+    if (prevDisableCli === undefined) delete process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI
+    else process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI = prevDisableCli
+    await rm(root, { recursive: true, force: true })
+  }
+})

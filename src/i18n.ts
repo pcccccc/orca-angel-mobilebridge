@@ -157,11 +157,11 @@ const EN = {
 
   // Empty states
   'empty.noWorktreeTitle': 'No active worktree',
-  'empty.noWorktreeDesc': 'Open a worktree with an Xcode project or Gradle build.',
+  'empty.noWorktreeDesc': 'Open a worktree with an Xcode, Gradle, or Flutter project.',
   'empty.noWorktreeFootnote': 'No active worktree — open a mobile project to build here.',
   'empty.noAppTitle': 'No mobile app here',
-  'empty.noAppDesc': 'No Xcode project or Gradle build found in {name}.',
-  'empty.noAppFootnote': '{name} — no Xcode or Gradle project in this worktree.',
+  'empty.noAppDesc': 'No Xcode, Gradle, or Flutter project found in {name}.',
+  'empty.noAppFootnote': '{name} — no Xcode, Gradle, or Flutter project in this worktree.',
 
   // Remote setup & per-host discovery
   'remote.connectTitle': 'Connect to {name}',
@@ -329,7 +329,17 @@ const EN = {
   'notify.running': '{scheme} is running on {target}',
   'notify.crashed': '{scheme} crashed: {reason}',
   'notify.failed': '{scheme}: {reason}',
-  'notify.bridgeRunning': 'Remote Bridge Server is running'
+  'notify.bridgeRunning': 'Remote Bridge Server is running',
+  'btn.hotReload': 'Hot Reload',
+  'btn.hotRestart': 'Hot Restart',
+  'btn.hotReloadTip': 'Flutter Hot Reload (SIGUSR1)',
+  'btn.hotRestartTip': 'Flutter Hot Restart (SIGUSR2)',
+  'flutter.reloaded': 'Hot reload triggered',
+  'flutter.restarted': 'Hot restart triggered',
+  'target.entries': 'Entry Points',
+  'target.flutterEntry': 'Flutter Entry',
+  'picker.androidOnly': 'Android only',
+  'picker.emptyFlutterDevices': 'Connect an iPhone or Android device by cable or Wi-Fi.',
 } as const
 
 export type I18nKey = keyof typeof EN
@@ -466,11 +476,11 @@ const ZH: TranslationDict = {
   'ai.unreachable': '无法连接到 AI 助手',
 
   'empty.noWorktreeTitle': '当前无活动工作区',
-  'empty.noWorktreeDesc': '打开包含 Xcode 项目或 Gradle 构建的工作区即可开始。',
+  'empty.noWorktreeDesc': '打开包含 Xcode、Gradle 或 Flutter 项目的工作区即可开始。',
   'empty.noWorktreeFootnote': '当前无活动工作区 — 打开移动端项目即可在此构建。',
   'empty.noAppTitle': '此目录暂无移动应用',
-  'empty.noAppDesc': '未在 {name} 中找到 Xcode 或 Gradle 项目。',
-  'empty.noAppFootnote': '{name} — 此工作区中未找到 Xcode 或 Gradle 项目。',
+  'empty.noAppDesc': '未在 {name} 中找到 Xcode、Gradle 或 Flutter 项目。',
+  'empty.noAppFootnote': '{name} — 此工作区中未找到 Xcode、Gradle 或 Flutter 项目。',
 
   'remote.connectTitle': '连接到 {name}',
   'remote.bridgeToken': 'Bridge 令牌',
@@ -634,7 +644,17 @@ const ZH: TranslationDict = {
   'notify.running': '{scheme} 已在 {target} 上运行',
   'notify.crashed': '{scheme} 已崩溃：{reason}',
   'notify.failed': '{scheme}：{reason}',
-  'notify.bridgeRunning': '远程桥接服务已启动'
+  'notify.bridgeRunning': '远程桥接服务已启动',
+  'btn.hotReload': '热重载',
+  'btn.hotRestart': '热重启',
+  'btn.hotReloadTip': 'Flutter 热重载 (SIGUSR1)',
+  'btn.hotRestartTip': 'Flutter 热重启 (SIGUSR2)',
+  'flutter.reloaded': '已触发热重载',
+  'flutter.restarted': '已触发热重启',
+  'target.entries': '入口文件',
+  'target.flutterEntry': 'Flutter 入口',
+  'picker.androidOnly': '仅 Android',
+  'picker.emptyFlutterDevices': '请通过数据线或 Wi-Fi 连接 iPhone 或 Android 设备。',
 }
 
 const ZH_HANT: TranslationDict = {
@@ -768,11 +788,11 @@ const ZH_HANT: TranslationDict = {
   'ai.unreachable': '無法連線至 AI 助理',
 
   'empty.noWorktreeTitle': '目前無使用中工作區',
-  'empty.noWorktreeDesc': '開啟包含 Xcode 專案或 Gradle 建置的工作區即可開始。',
+  'empty.noWorktreeDesc': '開啟包含 Xcode、Gradle 或 Flutter 專案的工作區即可開始。',
   'empty.noWorktreeFootnote': '目前無使用中工作區 — 開啟行動專案即可在此建置。',
   'empty.noAppTitle': '此目錄尚無行動 App',
-  'empty.noAppDesc': '在 {name} 中找不到 Xcode 或 Gradle 專案。',
-  'empty.noAppFootnote': '{name} — 此工作區中找不到 Xcode 或 Gradle 專案。',
+  'empty.noAppDesc': '在 {name} 中找不到 Xcode、Gradle 或 Flutter 專案。',
+  'empty.noAppFootnote': '{name} — 此工作區中找不到 Xcode、Gradle 或 Flutter 專案。',
 
   'remote.connectTitle': '連線至 {name}',
   'remote.bridgeToken': 'Bridge 權杖',
@@ -936,7 +956,17 @@ const ZH_HANT: TranslationDict = {
   'notify.running': '{scheme} 正在 {target} 上執行',
   'notify.crashed': '{scheme} 已當機：{reason}',
   'notify.failed': '{scheme}：{reason}',
-  'notify.bridgeRunning': '遠端橋接服務已啟動'
+  'notify.bridgeRunning': '遠端橋接服務已啟動',
+  'btn.hotReload': '熱重載',
+  'btn.hotRestart': '熱重啟',
+  'btn.hotReloadTip': 'Flutter 熱重載 (SIGUSR1)',
+  'btn.hotRestartTip': 'Flutter 熱重啟 (SIGUSR2)',
+  'flutter.reloaded': '已觸發熱重載',
+  'flutter.restarted': '已觸發熱重啟',
+  'target.entries': '進入點',
+  'target.flutterEntry': 'Flutter 進入點',
+  'picker.androidOnly': '僅 Android',
+  'picker.emptyFlutterDevices': '請透過傳輸線或 Wi-Fi 連接 iPhone 或 Android 裝置。',
 }
 
 const JA: TranslationDict = {
@@ -1070,11 +1100,11 @@ const JA: TranslationDict = {
   'ai.unreachable': 'AI エージェントに接続できません',
 
   'empty.noWorktreeTitle': 'アクティブなワークツリーがありません',
-  'empty.noWorktreeDesc': 'Xcode プロジェクトまたは Gradle ビルドを含むワークツリーを開いてください。',
+  'empty.noWorktreeDesc': 'Xcode、Gradle、または Flutter プロジェクトを含むワークツリーを開いてください。',
   'empty.noWorktreeFootnote': 'アクティブなワークツリーがありません — モバイルプロジェクトを開いてビルドします。',
   'empty.noAppTitle': 'モバイルアプリが見つかりません',
-  'empty.noAppDesc': '{name} に Xcode または Gradle プロジェクトが見つかりません。',
-  'empty.noAppFootnote': '{name} — Xcode / Gradle プロジェクトが見つかりません。',
+  'empty.noAppDesc': '{name} に Xcode、Gradle、または Flutter プロジェクトが見つかりません。',
+  'empty.noAppFootnote': '{name} — Xcode / Gradle / Flutter プロジェクトが見つかりません。',
 
   'remote.connectTitle': '{name} に接続',
   'remote.bridgeToken': 'Bridge トークン',
@@ -1238,7 +1268,17 @@ const JA: TranslationDict = {
   'notify.running': '{scheme} が {target} で実行中です',
   'notify.crashed': '{scheme} がクラッシュしました：{reason}',
   'notify.failed': '{scheme}：{reason}',
-  'notify.bridgeRunning': 'リモートブリッジサーバーが稼働中です'
+  'notify.bridgeRunning': 'リモートブリッジサーバーが稼働中です',
+  'btn.hotReload': 'ホットリロード',
+  'btn.hotRestart': 'ホットリスタート',
+  'btn.hotReloadTip': 'Flutter ホットリロード (SIGUSR1)',
+  'btn.hotRestartTip': 'Flutter ホットリスタート (SIGUSR2)',
+  'flutter.reloaded': 'ホットリロードを実行しました',
+  'flutter.restarted': 'ホットリスタートを実行しました',
+  'target.entries': 'エントリーポイント',
+  'target.flutterEntry': 'Flutter エントリー',
+  'picker.androidOnly': 'Android のみ',
+  'picker.emptyFlutterDevices': 'ケーブルまたは Wi-Fi で iPhone / Android 端末を接続してください。',
 }
 
 const KO: TranslationDict = {
@@ -1372,11 +1412,11 @@ const KO: TranslationDict = {
   'ai.unreachable': 'AI 에이전트에 연결할 수 없습니다',
 
   'empty.noWorktreeTitle': '활성 워크트리 없음',
-  'empty.noWorktreeDesc': 'Xcode 프로젝트 또는 Gradle 빌드가 있는 워크트리를 여세요.',
+  'empty.noWorktreeDesc': 'Xcode, Gradle 또는 Flutter 프로젝트가 있는 워크트리를 여세요.',
   'empty.noWorktreeFootnote': '활성 워크트리 없음 — 모바일 프로젝트를 열어 빌드하세요.',
   'empty.noAppTitle': '모바일 앱 없음',
-  'empty.noAppDesc': '{name}에서 Xcode 또는 Gradle 프로젝트를 찾지 못했습니다.',
-  'empty.noAppFootnote': '{name} — Xcode 또는 Gradle 프로젝트가 없습니다.',
+  'empty.noAppDesc': '{name}에서 Xcode, Gradle 또는 Flutter 프로젝트를 찾지 못했습니다.',
+  'empty.noAppFootnote': '{name} — Xcode, Gradle 또는 Flutter 프로젝트가 없습니다.',
 
   'remote.connectTitle': '{name}에 연결',
   'remote.bridgeToken': 'Bridge 토큰',
@@ -1540,7 +1580,17 @@ const KO: TranslationDict = {
   'notify.running': '{scheme}이(가) {target}에서 실행 중입니다',
   'notify.crashed': '{scheme} 충돌: {reason}',
   'notify.failed': '{scheme}: {reason}',
-  'notify.bridgeRunning': '원격 브리지 서버가 실행 중입니다'
+  'notify.bridgeRunning': '원격 브리지 서버가 실행 중입니다',
+  'btn.hotReload': '핫 리로드',
+  'btn.hotRestart': '핫 리스타트',
+  'btn.hotReloadTip': 'Flutter 핫 리로드 (SIGUSR1)',
+  'btn.hotRestartTip': 'Flutter 핫 리스타트 (SIGUSR2)',
+  'flutter.reloaded': '핫 리로드가 실행되었습니다',
+  'flutter.restarted': '핫 리스타트가 실행되었습니다',
+  'target.entries': '진입점',
+  'target.flutterEntry': 'Flutter 진입점',
+  'picker.androidOnly': 'Android만',
+  'picker.emptyFlutterDevices': '케이블 또는 Wi-Fi로 iPhone 또는 Android 기기를 연결하세요.',
 }
 
 const ES: TranslationDict = {
@@ -1674,11 +1724,11 @@ const ES: TranslationDict = {
   'ai.unreachable': 'No se pudo contactar con el agente IA',
 
   'empty.noWorktreeTitle': 'Sin worktree activo',
-  'empty.noWorktreeDesc': 'Abre un worktree con un proyecto Xcode o Gradle.',
+  'empty.noWorktreeDesc': 'Abre un worktree con un proyecto Xcode, Gradle o Flutter.',
   'empty.noWorktreeFootnote': 'Sin worktree activo — abre un proyecto móvil para compilar aquí.',
   'empty.noAppTitle': 'No hay app móvil aquí',
-  'empty.noAppDesc': 'No se encontró ningún proyecto Xcode o Gradle en {name}.',
-  'empty.noAppFootnote': '{name} — sin proyecto Xcode ni Gradle en este worktree.',
+  'empty.noAppDesc': 'No se encontró ningún proyecto Xcode, Gradle o Flutter en {name}.',
+  'empty.noAppFootnote': '{name} — sin proyecto Xcode, Gradle ni Flutter en este worktree.',
 
   'remote.connectTitle': 'Conectar a {name}',
   'remote.bridgeToken': 'Token de Bridge',
@@ -1842,7 +1892,17 @@ const ES: TranslationDict = {
   'notify.running': '{scheme} está ejecutándose en {target}',
   'notify.crashed': '{scheme} se cerró: {reason}',
   'notify.failed': '{scheme}: {reason}',
-  'notify.bridgeRunning': 'Servidor Remote Bridge en ejecución'
+  'notify.bridgeRunning': 'Servidor Remote Bridge en ejecución',
+  'btn.hotReload': 'Hot Reload',
+  'btn.hotRestart': 'Hot Restart',
+  'btn.hotReloadTip': 'Flutter Hot Reload (SIGUSR1)',
+  'btn.hotRestartTip': 'Flutter Hot Restart (SIGUSR2)',
+  'flutter.reloaded': 'Hot Reload ejecutado',
+  'flutter.restarted': 'Hot Restart ejecutado',
+  'target.entries': 'Puntos de entrada',
+  'target.flutterEntry': 'Entrada Flutter',
+  'picker.androidOnly': 'Solo Android',
+  'picker.emptyFlutterDevices': 'Conecta un iPhone o dispositivo Android por cable o Wi-Fi.',
 }
 
 const FR: TranslationDict = {
@@ -1976,11 +2036,11 @@ const FR: TranslationDict = {
   'ai.unreachable': 'Impossible de joindre l’agent IA',
 
   'empty.noWorktreeTitle': 'Aucun worktree actif',
-  'empty.noWorktreeDesc': 'Ouvrez un worktree contenant un projet Xcode ou Gradle.',
+  'empty.noWorktreeDesc': 'Ouvrez un worktree contenant un projet Xcode, Gradle ou Flutter.',
   'empty.noWorktreeFootnote': 'Aucun worktree actif — ouvrez un projet mobile pour compiler ici.',
   'empty.noAppTitle': 'Aucune app mobile ici',
-  'empty.noAppDesc': 'Aucun projet Xcode ou Gradle trouvé dans {name}.',
-  'empty.noAppFootnote': '{name} — aucun projet Xcode ou Gradle dans ce worktree.',
+  'empty.noAppDesc': 'Aucun projet Xcode, Gradle ou Flutter trouvé dans {name}.',
+  'empty.noAppFootnote': '{name} — aucun projet Xcode, Gradle ou Flutter dans ce worktree.',
 
   'remote.connectTitle': 'Se connecter à {name}',
   'remote.bridgeToken': 'Jeton Bridge',
@@ -2144,7 +2204,17 @@ const FR: TranslationDict = {
   'notify.running': '{scheme} fonctionne sur {target}',
   'notify.crashed': '{scheme} a planté : {reason}',
   'notify.failed': '{scheme} : {reason}',
-  'notify.bridgeRunning': 'Serveur Remote Bridge actif'
+  'notify.bridgeRunning': 'Serveur Remote Bridge actif',
+  'btn.hotReload': 'Hot Reload',
+  'btn.hotRestart': 'Hot Restart',
+  'btn.hotReloadTip': 'Flutter Hot Reload (SIGUSR1)',
+  'btn.hotRestartTip': 'Flutter Hot Restart (SIGUSR2)',
+  'flutter.reloaded': 'Hot Reload déclenché',
+  'flutter.restarted': 'Hot Restart déclenché',
+  'target.entries': 'Points d’entrée',
+  'target.flutterEntry': 'Entrée Flutter',
+  'picker.androidOnly': 'Android seul',
+  'picker.emptyFlutterDevices': 'Connectez un iPhone ou appareil Android par câble ou Wi-Fi.',
 }
 
 const PT: TranslationDict = {
@@ -2278,11 +2348,11 @@ const PT: TranslationDict = {
   'ai.unreachable': 'Não foi possível contatar o agente IA',
 
   'empty.noWorktreeTitle': 'Nenhum worktree ativo',
-  'empty.noWorktreeDesc': 'Abra um worktree com projeto Xcode ou Gradle.',
+  'empty.noWorktreeDesc': 'Abra um worktree com projeto Xcode, Gradle ou Flutter.',
   'empty.noWorktreeFootnote': 'Nenhum worktree ativo — abra um projeto móvel para compilar aqui.',
   'empty.noAppTitle': 'Sem app móvel aqui',
-  'empty.noAppDesc': 'Nenhum projeto Xcode ou Gradle encontrado em {name}.',
-  'empty.noAppFootnote': '{name} — nenhum projeto Xcode ou Gradle neste worktree.',
+  'empty.noAppDesc': 'Nenhum projeto Xcode, Gradle ou Flutter encontrado em {name}.',
+  'empty.noAppFootnote': '{name} — nenhum projeto Xcode, Gradle ou Flutter neste worktree.',
 
   'remote.connectTitle': 'Conectar a {name}',
   'remote.bridgeToken': 'Token do Bridge',
@@ -2446,7 +2516,17 @@ const PT: TranslationDict = {
   'notify.running': '{scheme} está rodando em {target}',
   'notify.crashed': '{scheme} travou: {reason}',
   'notify.failed': '{scheme}: {reason}',
-  'notify.bridgeRunning': 'Servidor Remote Bridge em execução'
+  'notify.bridgeRunning': 'Servidor Remote Bridge em execução',
+  'btn.hotReload': 'Hot Reload',
+  'btn.hotRestart': 'Hot Restart',
+  'btn.hotReloadTip': 'Flutter Hot Reload (SIGUSR1)',
+  'btn.hotRestartTip': 'Flutter Hot Restart (SIGUSR2)',
+  'flutter.reloaded': 'Hot Reload acionado',
+  'flutter.restarted': 'Hot Restart acionado',
+  'target.entries': 'Pontos de entrada',
+  'target.flutterEntry': 'Entrada Flutter',
+  'picker.androidOnly': 'Só Android',
+  'picker.emptyFlutterDevices': 'Conecte um iPhone ou dispositivo Android por cabo ou Wi-Fi.',
 }
 
 const DE: TranslationDict = {
@@ -2580,11 +2660,11 @@ const DE: TranslationDict = {
   'ai.unreachable': 'KI-Agent nicht erreichbar',
 
   'empty.noWorktreeTitle': 'Kein aktiver Worktree',
-  'empty.noWorktreeDesc': 'Öffne einen Worktree mit Xcode-Projekt oder Gradle-Build.',
+  'empty.noWorktreeDesc': 'Öffne einen Worktree mit Xcode-, Gradle- oder Flutter-Projekt.',
   'empty.noWorktreeFootnote': 'Kein aktiver Worktree — öffne ein Mobilprojekt zum Erstellen.',
   'empty.noAppTitle': 'Keine mobile App hier',
-  'empty.noAppDesc': 'Kein Xcode- oder Gradle-Projekt in {name} gefunden.',
-  'empty.noAppFootnote': '{name} — kein Xcode- oder Gradle-Projekt in diesem Worktree.',
+  'empty.noAppDesc': 'Kein Xcode-, Gradle- oder Flutter-Projekt in {name} gefunden.',
+  'empty.noAppFootnote': '{name} — kein Xcode-, Gradle- oder Flutter-Projekt in diesem Worktree.',
 
   'remote.connectTitle': 'Mit {name} verbinden',
   'remote.bridgeToken': 'Bridge-Token',
@@ -2748,7 +2828,17 @@ const DE: TranslationDict = {
   'notify.running': '{scheme} läuft auf {target}',
   'notify.crashed': '{scheme} abgestürzt: {reason}',
   'notify.failed': '{scheme}: {reason}',
-  'notify.bridgeRunning': 'Remote Bridge Server läuft'
+  'notify.bridgeRunning': 'Remote Bridge Server läuft',
+  'btn.hotReload': 'Hot Reload',
+  'btn.hotRestart': 'Hot Restart',
+  'btn.hotReloadTip': 'Flutter Hot Reload (SIGUSR1)',
+  'btn.hotRestartTip': 'Flutter Hot Restart (SIGUSR2)',
+  'flutter.reloaded': 'Hot Reload ausgelöst',
+  'flutter.restarted': 'Hot Restart ausgelöst',
+  'target.entries': 'Einstiegspunkte',
+  'target.flutterEntry': 'Flutter-Einstieg',
+  'picker.androidOnly': 'Nur Android',
+  'picker.emptyFlutterDevices': 'Verbinde ein iPhone oder Android-Gerät per Kabel oder WLAN.',
 }
 
 const RU: TranslationDict = {
@@ -2882,11 +2972,11 @@ const RU: TranslationDict = {
   'ai.unreachable': 'Не удалось связаться с ИИ-агентом',
 
   'empty.noWorktreeTitle': 'Нет активного worktree',
-  'empty.noWorktreeDesc': 'Откройте worktree с проектом Xcode или Gradle.',
+  'empty.noWorktreeDesc': 'Откройте worktree с проектом Xcode, Gradle или Flutter.',
   'empty.noWorktreeFootnote': 'Нет активного worktree — откройте мобильный проект для сборки.',
   'empty.noAppTitle': 'Мобильное приложение не найдено',
-  'empty.noAppDesc': 'В {name} не найден проект Xcode или Gradle.',
-  'empty.noAppFootnote': '{name} — проект Xcode или Gradle не найден.',
+  'empty.noAppDesc': 'В {name} не найден проект Xcode, Gradle или Flutter.',
+  'empty.noAppFootnote': '{name} — проект Xcode, Gradle или Flutter не найден.',
 
   'remote.connectTitle': 'Подключение к {name}',
   'remote.bridgeToken': 'Токен Bridge',
@@ -3050,7 +3140,17 @@ const RU: TranslationDict = {
   'notify.running': '{scheme} запущено на {target}',
   'notify.crashed': 'Сбой {scheme}: {reason}',
   'notify.failed': '{scheme}: {reason}',
-  'notify.bridgeRunning': 'Сервер Remote Bridge запущен'
+  'notify.bridgeRunning': 'Сервер Remote Bridge запущен',
+  'btn.hotReload': 'Hot Reload',
+  'btn.hotRestart': 'Hot Restart',
+  'btn.hotReloadTip': 'Flutter Hot Reload (SIGUSR1)',
+  'btn.hotRestartTip': 'Flutter Hot Restart (SIGUSR2)',
+  'flutter.reloaded': 'Hot Reload выполнен',
+  'flutter.restarted': 'Hot Restart выполнен',
+  'target.entries': 'Точки входа',
+  'target.flutterEntry': 'Точка входа Flutter',
+  'picker.androidOnly': 'Только Android',
+  'picker.emptyFlutterDevices': 'Подключите iPhone или устройство Android по кабелю или Wi-Fi.',
 }
 
 const TR: TranslationDict = {
@@ -3184,11 +3284,11 @@ const TR: TranslationDict = {
   'ai.unreachable': 'Yapay zeka ajanına ulaşılamadı',
 
   'empty.noWorktreeTitle': 'Aktif worktree yok',
-  'empty.noWorktreeDesc': 'Xcode veya Gradle projesi içeren bir worktree açın.',
+  'empty.noWorktreeDesc': 'Xcode, Gradle veya Flutter projesi içeren bir worktree açın.',
   'empty.noWorktreeFootnote': 'Aktif worktree yok — derlemek için bir mobil proje açın.',
   'empty.noAppTitle': 'Burada mobil uygulama yok',
-  'empty.noAppDesc': '{name} içinde Xcode veya Gradle projesi bulunamadı.',
-  'empty.noAppFootnote': '{name} — bu worktree’de Xcode veya Gradle projesi yok.',
+  'empty.noAppDesc': '{name} içinde Xcode, Gradle veya Flutter projesi bulunamadı.',
+  'empty.noAppFootnote': '{name} — bu worktree’de Xcode, Gradle veya Flutter projesi yok.',
 
   'remote.connectTitle': '{name} bağlantısı',
   'remote.bridgeToken': 'Bridge Anahtarı',
@@ -3352,7 +3452,17 @@ const TR: TranslationDict = {
   'notify.running': '{scheme}, {target} üzerinde çalışıyor',
   'notify.crashed': '{scheme} çöktü: {reason}',
   'notify.failed': '{scheme}: {reason}',
-  'notify.bridgeRunning': 'Uzak Köprü Sunucusu çalışıyor'
+  'notify.bridgeRunning': 'Uzak Köprü Sunucusu çalışıyor',
+  'btn.hotReload': 'Hot Reload',
+  'btn.hotRestart': 'Hot Restart',
+  'btn.hotReloadTip': 'Flutter Hot Reload (SIGUSR1)',
+  'btn.hotRestartTip': 'Flutter Hot Restart (SIGUSR2)',
+  'flutter.reloaded': 'Hot Reload tetiklendi',
+  'flutter.restarted': 'Hot Restart tetiklendi',
+  'target.entries': 'Giriş Noktaları',
+  'target.flutterEntry': 'Flutter Girişi',
+  'picker.androidOnly': 'Yalnız Android',
+  'picker.emptyFlutterDevices': 'Kablo veya Wi-Fi ile bir iPhone veya Android cihaz bağlayın.',
 }
 
 export const CATALOGS: Record<SupportedLocale, TranslationDict> = {

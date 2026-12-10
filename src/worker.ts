@@ -29,12 +29,15 @@ import {
   defaultDestination,
   defaultTarget,
   findProjects,
+  formatFlutterTargetLabel,
   isSafeDeviceId,
   listConfigurations,
   listDevices,
   listTargets,
+  parseFlutterConfiguration,
   platformOf,
   shutdownSimulator,
+  signalFlutterRun,
   startRun,
   summarizeCrashFile
 } from './platforms'
@@ -62,6 +65,7 @@ import {
   type BridgeServerStatus,
   type Destination,
   type Device,
+  type DevicePlatform,
   type MobileBridgeState,
   type OtherRun,
   type PairedHostInfo,
@@ -376,7 +380,8 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   async function lastDestination(platform: Platform, envId?: string): Promise<Destination | undefined> {
     const stored = (await orca.storage.get(lastDestinationKey(platform, envId)).catch(() => null)) as Destination | null
-    return stored?.platform === platform ? stored : undefined
+    if (!stored) return undefined
+    return platform === 'flutter' || stored.platform === platform ? stored : undefined
   }
 
   async function readConfig(key: string): Promise<WorkspaceConfig> {
@@ -614,7 +619,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const key = keyOf(focused)
     let config = await readConfig(key)
     if (!config.project || !focusedProjects.some((p) => p.path === config.project)) {
-      if (focusedProjects[0]) config = await writeConfig(key, { project: focusedProjects[0].path, scheme: undefined })
+      if (focusedProjects[0]) config = await switchProject(key, focusedProjects[0], focusedProjects)
     }
     return toJson({
       workspace: focused,
@@ -687,7 +692,10 @@ export default function activate(orca: OrcaWorkerApi): void {
       return
     }
     const target = (s.config.destination?.name ?? tr(uiLocale, 'status.chooseDestination')).replace(/^.*?[’']s\s+/, '')
-    const scheme = s.config.scheme ?? s.projects[0]?.label.split('/').pop()?.replace(/\.\w+$/, '')
+    const selectedProj = s.projects.find((p) => p.path === s.config.project) ?? s.projects[0]
+    const scheme = s.config.scheme
+      ? displayTarget(s.config.scheme, selectedProj)
+      : selectedProj?.name ?? selectedProj?.label.split('/').pop()?.replace(/\.\w+$/, '')
     const hostSuffix = s.workspace.environment ? ` [${s.workspace.environment.name}]` : ''
     const run = s.run
     const labels: Partial<Record<RunPhase, string>> = {
@@ -818,11 +826,12 @@ export default function activate(orca: OrcaWorkerApi): void {
   async function schemesFor(
     workspace: WorkspaceInfo,
     project: string,
-    refresh = false
+    refresh = false,
+    projects: readonly ProjectRef[] = focusedProjects
   ): Promise<{ schemes: string[]; appSchemes: string[] }> {
     const cacheKey = `${workspace.environment?.id ?? 'local'}:${project}`
     if (!refresh && schemeCache.has(cacheKey)) return schemeCache.get(cacheKey)!
-    const platform = platformOf(project)
+    const platform = platformOf(project, projects)
     const entry = workspace.environment
       ? await (await remoteManager.resolve(workspace.environment)).listTargets(platform, project)
       : await listTargets(platform, project)
@@ -1022,13 +1031,14 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (phase === 'running') {
         void notify(tr(uiLocale, 'notify.running', { scheme: run.scheme ?? 'App', target: run.destinationName ?? '' }), workspace.name)
       }
+      const runDestPlatform = runDestinationPlatform(run)
       if (
         run.destinationUdid &&
         run.destinationKind &&
-        run.platform
+        runDestPlatform
       ) {
         const dest: Destination = {
-          platform: run.platform,
+          platform: runDestPlatform,
           kind: run.destinationKind,
           udid: run.destinationUdid,
           name: run.destinationName ?? run.destinationUdid,
@@ -1232,9 +1242,9 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   /** Makes `project` the worktree's project; scheme, variant and destination start over when the
    *  platform changes. */
-  async function switchProject(key: string, project: ProjectRef): Promise<WorkspaceConfig> {
+  async function switchProject(key: string, project: ProjectRef, projects: readonly ProjectRef[] = focusedProjects): Promise<WorkspaceConfig> {
     const current = await readConfig(key)
-    const samePlatform = platformOf(current.project) === project.platform && !!current.project
+    const samePlatform = platformOf(current.project, projects) === project.platform && !!current.project
     return writeConfig(key, {
       project: project.path,
       scheme: undefined,
@@ -1249,13 +1259,15 @@ export default function activate(orca: OrcaWorkerApi): void {
     let config = await readConfig(key)
     if (overrides.platform) {
       const wanted = projects.find((p) => p.platform === overrides.platform)
-      if (!wanted) throw Object.assign(new Error(`No ${overrides.platform === 'ios' ? 'iOS' : 'Android'} project in this worktree`), { code: 'action_failed' })
-      if (platformOf(config.project, projects) !== overrides.platform) config = await switchProject(key, wanted)
+      const label = overrides.platform === 'ios' ? 'iOS' : overrides.platform === 'android' ? 'Android' : 'Flutter'
+      if (!wanted) throw Object.assign(new Error(`No ${label} project in this worktree`), { code: 'action_failed' })
+      if (platformOf(config.project, projects) !== overrides.platform) config = await switchProject(key, wanted, projects)
     }
     if (!config.project || !projects.some((p) => p.path === config.project)) {
-      if (!projects[0]) throw Object.assign(new Error('No iOS or Android project found in this worktree'), { code: 'action_failed' })
-      config = await switchProject(key, projects[0])
+      if (!projects[0]) throw Object.assign(new Error('No iOS, Android, or Flutter project found in this worktree'), { code: 'action_failed' })
+      config = await switchProject(key, projects[0], projects)
     }
+    const selectedProject = projects.find((p) => p.path === config.project)
     const platform = platformOf(config.project, projects)
     const patch: Partial<WorkspaceConfig> = {}
     if (overrides.scheme) patch.scheme = overrides.scheme
@@ -1263,9 +1275,15 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (overrides.destination) patch.destination = pickDestination(overrides.destination)
     if (Object.keys(patch).length) config = await writeConfig(key, patch)
     if (!config.scheme) {
-      const scheme = defaultTarget(platform, config.project!, await schemesFor(workspace, config.project!))
+      const scheme = defaultTarget(platform, config.project!, await schemesFor(workspace, config.project!, false, projects))
       if (!scheme) {
-        throw Object.assign(new Error(platform === 'android' ? 'The Gradle build has no app module' : 'The project has no shared schemes'), { code: 'action_failed' })
+        const missingMsg =
+          platform === 'flutter'
+            ? 'No Dart entry point (lib/main.dart) found in this Flutter project'
+            : platform === 'android'
+              ? 'The Gradle build has no app module'
+              : 'The project has no shared schemes'
+        throw Object.assign(new Error(missingMsg), { code: 'action_failed' })
       }
       config = await writeConfig(key, { scheme })
     }
@@ -1280,17 +1298,33 @@ export default function activate(orca: OrcaWorkerApi): void {
     // available, then the last device run on (on that host), then the first sensible one.
     if (!overrides.destination) {
       const { devices } = await devicesFor(workspace)
-      const saved = config.destination?.platform === platform ? config.destination : undefined
+      const allowedFlutter = selectedProject?.flutterPlatforms ?? ['ios', 'android']
+      const saved =
+        platform === 'flutter'
+          ? config.destination &&
+            allowedFlutter.includes(config.destination.platform) &&
+            (config.destination.osFamily ?? 'ios') !== 'tvos'
+            ? config.destination
+            : undefined
+          : config.destination?.platform === platform
+            ? config.destination
+            : undefined
       const device = chooseDestination(
         platform,
         devices,
         workspace.name,
         saved,
         await lastDestination(platform, workspace.environment?.id),
-        config.scheme
+        config.scheme,
+        selectedProject?.flutterPlatforms
       )
       if (device) {
-        if (device.udid !== saved?.udid || device.name !== saved.name || device.osFamily !== saved.osFamily) {
+        if (
+          device.udid !== saved?.udid ||
+          device.name !== saved.name ||
+          device.osFamily !== saved.osFamily ||
+          device.platform !== saved.platform
+        ) {
           config = await writeConfig(key, { destination: pickDestination(device) })
         }
       } else if (!saved) {
@@ -1313,7 +1347,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     const config = await runConfig(workspace, projects, overrides)
     const dest = config.destination!
     const platform = platformOf(config.project, projects)
-    await orca.storage.set(lastDestinationKey(dest.platform, workspace.environment?.id), toJson(dest))
+    await orca.storage.set(lastDestinationKey(platform, workspace.environment?.id), toJson(dest))
+    if (platform === 'flutter') {
+      await orca.storage.set(lastDestinationKey(dest.platform, workspace.environment?.id), toJson(dest))
+    }
     const previous = runs.get(key)
     if (previous) settleWaiters(key, { ...previous, phase: 'stopped', message: 'A new run replaced it' })
     await endRun(key)
@@ -1321,6 +1358,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const estimate = await orca.storage.get(buildTimeKey(key))
     const now = Date.now()
     const schemeTitle = displayTarget(config.scheme!, projects.find((p) => p.path === config.project))
+    const hotReloadSupported = platform === 'flutter' && parseFlutterConfiguration(config.configuration).mode === 'debug'
 
     if (workspace.environment) {
       const backend = await remoteManager.resolve(workspace.environment)
@@ -1343,7 +1381,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           await createRemoteTerminal(
             workspace.environment.id,
             workspace.id,
-            `▶ ${displayTarget(config.scheme!)}`,
+            `▶ ${schemeTitle}`,
             started.followCommand
           )
         ).terminalId
@@ -1364,9 +1402,11 @@ export default function activate(orca: OrcaWorkerApi): void {
         ...(terminalId ? { terminalId } : {}),
         scheme: schemeTitle,
         platform,
+        ...(hotReloadSupported ? { hotReloadSupported: true } : {}),
         destinationName: dest.name,
         destinationUdid: dest.udid,
         destinationKind: dest.kind,
+        destinationPlatform: dest.platform,
         ...(dest.osFamily ? { destinationOsFamily: dest.osFamily } : {}),
         ...(appIcon ? { appIcon } : {}),
         transport: backend.kind
@@ -1400,7 +1440,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     // The terminal only follows the output: closing it does not touch the build.
     const { terminalId } = await orca.host.call('terminal.create', {
       workspaceId: workspace.id,
-      title: `▶ ${displayTarget(config.scheme!)}`,
+      title: `▶ ${schemeTitle}`,
       command: await followCommand(outFile, pid)
     })
     const localAppIcon = projects.find((p) => p.path === config.project)?.icon
@@ -1417,9 +1457,11 @@ export default function activate(orca: OrcaWorkerApi): void {
       terminalId,
       scheme: schemeTitle,
       platform,
+      ...(hotReloadSupported ? { hotReloadSupported: true } : {}),
       destinationName: dest.name,
       destinationUdid: dest.udid,
       destinationKind: dest.kind,
+      destinationPlatform: dest.platform,
       ...(dest.osFamily ? { destinationOsFamily: dest.osFamily } : {}),
       ...(localAppIcon ? { appIcon: localAppIcon } : {}),
       transport: 'local'
@@ -1523,13 +1565,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (autoAttachInFlight) return autoAttachInFlight
     autoAttachInFlight = (async () => {
       for (const [otherKey, otherRun] of runs.entries()) {
+        const otherDestPlatform = runDestinationPlatform(otherRun)
         if (
           (isActive(otherRun.phase) || otherRun.phase === 'running') &&
           otherRun.destinationUdid &&
           otherRun.destinationKind &&
-          otherRun.platform &&
+          otherDestPlatform &&
           supportsEmulatorPreview({
-            platform: otherRun.platform,
+            platform: otherDestPlatform,
             kind: otherRun.destinationKind,
             udid: otherRun.destinationUdid,
             name: otherRun.destinationName ?? otherRun.destinationUdid,
@@ -1541,7 +1584,7 @@ export default function activate(orca: OrcaWorkerApi): void {
             await openHostPreview(
               otherWs,
               {
-                platform: otherRun.platform,
+                platform: otherDestPlatform,
                 kind: otherRun.destinationKind,
                 udid: otherRun.destinationUdid,
                 name: otherRun.destinationName ?? otherRun.destinationUdid,
@@ -1596,13 +1639,14 @@ export default function activate(orca: OrcaWorkerApi): void {
       } else {
         // When focused on a non-mobile worktree, attach to an active simulator/emulator run in another worktree.
         for (const [otherKey, otherRun] of runs.entries()) {
+          const otherDestPlatform = runDestinationPlatform(otherRun)
           if (
             (isActive(otherRun.phase) || otherRun.phase === 'running') &&
             otherRun.destinationUdid &&
             otherRun.destinationKind &&
-            otherRun.platform &&
+            otherDestPlatform &&
             supportsEmulatorPreview({
-              platform: otherRun.platform,
+              platform: otherDestPlatform,
               kind: otherRun.destinationKind,
               udid: otherRun.destinationUdid,
               name: otherRun.destinationName ?? otherRun.destinationUdid,
@@ -1638,9 +1682,10 @@ export default function activate(orca: OrcaWorkerApi): void {
         dest = pickDestination(hit)
       }
     }
-    if (!dest && run?.destinationUdid && run.platform && run.destinationKind) {
+    const fallbackDestPlatform = run ? runDestinationPlatform(run) : undefined
+    if (!dest && run?.destinationUdid && fallbackDestPlatform && run.destinationKind) {
       dest = {
-        platform: run.platform,
+        platform: fallbackDestPlatform,
         kind: run.destinationKind,
         udid: run.destinationUdid,
         name: run.destinationName ?? run.destinationUdid,
@@ -1655,8 +1700,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     if (!dest) {
       const { devices } = await devicesFor(workspace)
+      const selectedProj = focusedProjects.find((p) => p.path === config?.project) ?? focusedProjects[0]
       const platform = platformOf(config?.project, focusedProjects)
-      const fallback = defaultDestination(platform, devices, workspace.name, config?.scheme)
+      const fallback = defaultDestination(platform, devices, workspace.name, config?.scheme, selectedProj?.flutterPlatforms)
       if (fallback) dest = pickDestination(fallback)
     }
     if (!dest) {
@@ -1675,8 +1721,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       const sameHost = (focused.environment?.id ?? 'local') === (workspace.environment?.id ?? 'local')
       if (sameHost && keyOf(workspace) === focusedKey) {
         const focusedCfg = await readConfig(focusedKey)
+        const focusedProj = focusedProjects.find((p) => p.path === focusedCfg.project) ?? focusedProjects[0]
         const targetPlatform = platformOf(focusedCfg.project, focusedProjects)
-        const platformMatches = pickedFromSwitcher.platform === targetPlatform
+        const flutterAllowed = focusedProj?.flutterPlatforms ?? ['ios', 'android']
+        const platformMatches =
+          targetPlatform === 'flutter'
+            ? flutterAllowed.includes(pickedFromSwitcher.platform) && (pickedFromSwitcher.osFamily ?? 'ios') !== 'tvos'
+            : pickedFromSwitcher.platform === targetPlatform
         const scheme = focusedCfg.scheme
         const macScheme = Boolean(scheme && /(?:macos|osx)/i.test(scheme))
         const familyMatches =
@@ -1689,7 +1740,8 @@ export default function activate(orca: OrcaWorkerApi): void {
           if (
             focusedCfg.destination?.udid !== nextDest.udid ||
             focusedCfg.destination?.name !== nextDest.name ||
-            focusedCfg.destination?.osFamily !== nextDest.osFamily
+            focusedCfg.destination?.osFamily !== nextDest.osFamily ||
+            focusedCfg.destination?.platform !== nextDest.platform
           ) {
             await writeConfig(focusedKey, { destination: nextDest })
             await publish()
@@ -2209,6 +2261,38 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
+  async function triggerFlutterSignal(
+    signal: 'hotReload' | 'hotRestart',
+    keyOrPath?: string
+  ): Promise<{ ok: boolean; message: string }> {
+    const resolved = await resolveRunTarget(keyOrPath)
+    if (!resolved) return { ok: false, message: 'No active Flutter run found' }
+    const { workspace, run } = resolved
+    if (run.platform !== 'flutter' || run.phase !== 'running' || !run.pid || !run.statusPath) {
+      return { ok: false, message: 'Flutter app is not currently running' }
+    }
+    if (run.hotReloadSupported === false) {
+      return { ok: false, message: 'Hot Reload is only available in Flutter debug mode' }
+    }
+    try {
+      if (workspace.environment) {
+        const backend = await remoteManager.resolve(workspace.environment)
+        if (!backend.signalFlutter) return { ok: false, message: 'Remote host does not support Flutter Hot Reload' }
+        return await backend.signalFlutter({ statusFile: run.statusPath, pid: run.pid, signal })
+      }
+      return await signalFlutterRun(run.statusPath, run.pid, signal)
+    } catch (e) {
+      return { ok: false, message: (e as Error).message || 'Failed to signal Flutter app' }
+    }
+  }
+
+  orca.panels.handle('flutter.signal', async ({ signal, key, path: targetPath }) => {
+    if (signal !== 'hotReload' && signal !== 'hotRestart') {
+      return { ok: false, message: 'Unsupported signal' }
+    }
+    return triggerFlutterSignal(signal, key ?? targetPath)
+  })
+
   // ── The `mobilebridge` command ─────────────────────────────────────────────────────────────────
   // Requests arrive as files in a private folder; see src/cli.ts.
 
@@ -2257,9 +2341,20 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   /** The device `--device NAME` / `--simulator NAME` means. */
-  function destinationFor(all: Device[], platform: Platform, workspace: WorkspaceInfo, request: CliRequest): Device | undefined {
-    const devices = all.filter((d) => d.platform === platform)
-    const phone = platform === 'ios' ? 'iPhone/Apple TV' : 'Android phone'
+  function destinationFor(
+    all: Device[],
+    platform: Platform,
+    workspace: WorkspaceInfo,
+    request: CliRequest,
+    allowedPlatforms?: readonly DevicePlatform[]
+  ): Device | undefined {
+    const allowed = new Set<DevicePlatform>(
+      platform === 'flutter' ? (allowedPlatforms?.length ? allowedPlatforms : ['ios', 'android']) : [platform]
+    )
+    const devices = all.filter(
+      (d) => allowed.has(d.platform) && (platform !== 'flutter' || (d.osFamily ?? 'ios') !== 'tvos')
+    )
+    const phone = platform === 'ios' ? 'iPhone/Apple TV' : platform === 'android' ? 'Android phone' : 'device'
     if (request.device !== undefined) {
       const query = request.device.toLowerCase()
       const phones = devices.filter((d) => d.kind === 'device' && d.name.toLowerCase().includes(query))
@@ -2276,8 +2371,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       const sims = devices.filter((d) => d.kind === 'simulator' && d.name.toLowerCase().includes(query))
       const pick = query
         ? sims.find((d) => d.state === 'booted') ?? sims[0]
-        : defaultDestination(platform, sims, workspace.name, request.scheme)
-      if (!pick) throw new Error(`No ${platform === 'ios' ? 'simulator' : 'emulator'} matches "${request.simulator}"`)
+        : defaultDestination(platform, sims, workspace.name, request.scheme, allowedPlatforms)
+      if (!pick) throw new Error(`No ${platform === 'android' ? 'emulator' : 'simulator'} matches "${request.simulator}"`)
       return pick
     }
     return undefined
@@ -2360,12 +2455,24 @@ export default function activate(orca: OrcaWorkerApi): void {
         await answer(`res-${id}.sh`, { OK: 1, MESSAGE: live ? `Stopped ${run!.scheme} in ${workspace.name}` : `Nothing runs in ${workspace.name}` })
         return
       }
+      if (request.cmd === 'reload' || request.cmd === 'restart') {
+        const res = await triggerFlutterSignal(request.cmd === 'reload' ? 'hotReload' : 'hotRestart', key)
+        if (!res.ok) {
+          await answer(`res-${id}.sh`, { OK: 0, ERROR: res.message })
+        } else {
+          await answer(`res-${id}.sh`, { OK: 1, MESSAGE: res.message })
+        }
+        return
+      }
       const projects = focused && keyOf(focused) === key ? focusedProjects : await findProjects(workspace.path)
       const saved = await readConfig(key)
       const platform: Platform =
         request.platform ?? (saved.project && projects.some((p) => p.path === saved.project) ? platformOf(saved.project, projects) : projects[0]?.platform ?? 'ios')
+      const selectedProj = projects.find((p) => p.path === saved.project && p.platform === platform) ?? projects.find((p) => p.platform === platform)
       const wantsDevice = request.device !== undefined || request.simulator !== undefined
-      const destination = wantsDevice ? destinationFor((await listDevices()).devices, platform, workspace, request) : undefined
+      const destination = wantsDevice
+        ? destinationFor((await listDevices()).devices, platform, workspace, request, selectedProj?.flutterPlatforms)
+        : undefined
       const run = await launch(workspace, projects, { destination, scheme: request.scheme, configuration: request.configuration, platform })
       waiters.set(key, [...(waiters.get(key) ?? []), id])
       const config = await readConfig(key)
@@ -2435,8 +2542,18 @@ export default function activate(orca: OrcaWorkerApi): void {
   void startInbox().catch((e) => orca.log(`mobilebridge inbox: ${(e as Error).message}`))
 }
 
-/** What a run is called: the scheme, or for Android the app's name (`:app` → Brewlog). */
+/** Resolves the device OS (`ios` or `android`) of a saved or active run. */
+function runDestinationPlatform(run: RunState): DevicePlatform | undefined {
+  if (run.destinationPlatform) return run.destinationPlatform
+  if (run.platform === 'ios' || run.platform === 'android') return run.platform
+  return undefined
+}
+
+/** What a run is called: the scheme, Android app name (`:app` → Brewlog), or Flutter app/entry name. */
 function displayTarget(target: string, project?: ProjectRef): string {
+  if (project?.platform === 'flutter' || target.endsWith('.dart')) {
+    return formatFlutterTargetLabel(target, project?.name)
+  }
   if (!target.startsWith(':')) return target
   return target === ':app' && project?.name ? project.name : target.slice(1)
 }

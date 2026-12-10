@@ -115,6 +115,11 @@ declare module 'orca' {
       input: { udid: string; platform: 'ios' | 'android'; key?: string }
       output: { ok: boolean; error?: string }
     }
+    /** Sends Hot Reload (`SIGUSR1`) or Hot Restart (`SIGUSR2`) to a running Flutter debug app. */
+    'flutter.signal': {
+      input: { signal: 'hotReload' | 'hotRestart'; key?: string; path?: string }
+      output: { ok: boolean; message?: string }
+    }
   }
   interface PluginPanelEvents {
     /** Posted after the focused workspace, its config or its run changes. */

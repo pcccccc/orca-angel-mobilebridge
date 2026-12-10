@@ -1083,3 +1083,85 @@ test('PreviewStreamPump preserves Partially Open (120°) when folding from Close
     await new Promise<void>((r) => server.close(() => r()))
   }
 })
+
+test('BridgeServer run.signal enforces ownership and log confinement while signaling owned Flutter runs', async () => {
+  const prevRunner = process.env.ANGEL_MOBILEBRIDGE_RUNNER
+  const prevWorkDir = process.env.ANGEL_MOBILEBRIDGE_WORKDIR
+  const tempRoot = await mkdtemp(join(tmpdir(), 'mobilebridge-bridge-flutter-'))
+  const workRoot = join(tempRoot, 'work')
+  const sigRunner = join(tempRoot, 'sig-runner.sh')
+  await writeFile(
+    sigRunner,
+    `#!/bin/bash
+STATUS="$1"
+echo "$$" > "$STATUS.flutter.pid"
+trap 'echo USR1 >> "$STATUS.signals"' USR1
+trap 'echo USR2 >> "$STATUS.signals"' USR2
+trap 'exit 0' INT TERM
+echo running > "$STATUS"
+while true; do sleep 0.1; done
+`,
+    { mode: 0o755 }
+  )
+  process.env.ANGEL_MOBILEBRIDGE_RUNNER = sigRunner
+  process.env.ANGEL_MOBILEBRIDGE_WORKDIR = workRoot
+
+  const server = await startBridgeServer({ bind: '127.0.0.1', port: 0, token: 'flutter-bridge-tok' })
+  const client = new BridgeClient(server.address, 'flutter-bridge-tok')
+  let startedPid = 0
+  try {
+    // Rejects unowned PIDs and paths outside workDir.
+    await assert.rejects(
+      () => client.signalFlutter({ pid: 999999, statusFile: '/etc/passwd', signal: 'hotReload' }),
+      /PID is not owned/
+    )
+
+    const started = await client.startRun({
+      workspaceId: 'ws-fl',
+      workspacePath: tempRoot,
+      platform: 'flutter',
+      config: {
+        project: tempRoot,
+        scheme: 'lib/main.dart',
+        configuration: 'debug',
+        destination: { platform: 'ios', kind: 'simulator', udid: 'SIM-1', name: 'iPhone 18' }
+      },
+      openEmulator: false
+    })
+    startedPid = started.pid
+    // Wait until runner writes its flutter pid file.
+    for (let i = 0; i < 40; i++) {
+      const poll = await client.pollRun({ pid: started.pid, statusFile: started.statusFile })
+      if (poll.rawStatus === 'running') break
+      await new Promise((r) => setTimeout(r, 50))
+    }
+
+    await assert.rejects(
+      () => client.signalFlutter({ pid: started.pid, statusFile: '/etc/passwd', signal: 'hotReload' }),
+      /outside Angel MobileBridge logs/
+    )
+
+    const r1 = await client.signalFlutter({ pid: started.pid, statusFile: started.statusFile, signal: 'hotReload' })
+    assert.equal(r1.ok, true)
+    const r2 = await client.signalFlutter({ pid: started.pid, statusFile: started.statusFile, signal: 'hotRestart' })
+    assert.equal(r2.ok, true)
+
+    let sigs = ''
+    for (let i = 0; i < 40; i++) {
+      sigs = await (await import('node:fs/promises')).readFile(`${started.statusFile}.signals`, 'utf8').catch(() => '')
+      if (sigs.includes('USR1') && sigs.includes('USR2')) break
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    assert.ok(sigs.includes('USR1') && sigs.includes('USR2'), `expected USR1 & USR2, got: ${sigs}`)
+    await client.stopRun(started.pid)
+    startedPid = 0
+  } finally {
+    if (startedPid) await client.stopRun(startedPid).catch(() => undefined)
+    await server.close()
+    if (prevRunner === undefined) delete process.env.ANGEL_MOBILEBRIDGE_RUNNER
+    else process.env.ANGEL_MOBILEBRIDGE_RUNNER = prevRunner
+    if (prevWorkDir === undefined) delete process.env.ANGEL_MOBILEBRIDGE_WORKDIR
+    else process.env.ANGEL_MOBILEBRIDGE_WORKDIR = prevWorkDir
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})

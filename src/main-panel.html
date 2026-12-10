@@ -833,6 +833,9 @@ let targetPickerOpen = false;
 let configMenuOpen = false;
 let showAllSchemes = false;
 let showAllDevices = false;
+let flutterDevFilter = 'all'; // 'all' | 'ios' | 'android'
+let flutterSignalFeedback = null;
+let flutterSignalTimer = null;
 let destTab = readPref('destTab', 'simulators');
 let logOpen = false;
 let liveLogOpen = readPref('liveLogOpen', true);
@@ -916,6 +919,8 @@ const ICO = {
   tv: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="8" rx="1.4"/><path d="M5.5 13h5"/></svg>',
   mac: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.25" y="2.75" width="11.5" height="8.25" rx="1.4"/><path d="M1.5 12.75h13"/></svg>',
   android: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4.25" y="2" width="7.5" height="12" rx="1.6"/><circle cx="8" cy="11.75" r="0.6" fill="currentColor" stroke="none"/></svg>',
+  flutter: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M9.75 2 3.25 8.5l2 2L13.75 2H9.75Z"/><path d="M9.75 7.5 6.25 11l3.5 3h4l-3.5-3 3.5-3.5h-4Z"/></svg>',
+  zap: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 1.75 3.75 8.75H8l-1 5.5 5.25-7H8l1-5.5Z"/></svg>',
   preview: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4"/><path d="M13.5 2.5 7.5 8.5"/><path d="M12.5 9.25v2.75a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V5A1.5 1.5 0 0 1 4 3.5h2.75"/></svg>',
   terminal: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 5 3 3-3 3"/><path d="M8.5 11h4"/></svg>',
   branch: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="3.75" r="1.5"/><circle cx="5" cy="12.25" r="1.5"/><circle cx="11.25" cy="6.25" r="1.5"/><path d="M5 5.25v5.5"/><path d="M11.25 7.75c0 2-1.5 3-6.25 3"/></svg>',
@@ -971,8 +976,16 @@ function platformOf(s) {
 }
 
 function targetLabel(s, target) {
-  if (!target || !target.startsWith(':')) return target;
-  const proj = s.projects.find((p) => p.path === s.config.project);
+  if (!target) return target;
+  const proj = s.projects.find((p) => p.path === s.config.project) || s.projects[0];
+  if ((proj && proj.platform === 'flutter') || target.endsWith('.dart')) {
+    const base = target.split('/').pop() || target;
+    if (target === 'lib/main.dart') return (proj && proj.name) || 'Flutter App';
+    const m = /^main[_-](.+)\.dart$/i.exec(base);
+    if (m && proj && proj.name) return proj.name + ' (' + m[1] + ')';
+    return base;
+  }
+  if (!target.startsWith(':')) return target;
   return target === ':app' && proj && proj.name ? proj.name : target.slice(1);
 }
 
@@ -1040,6 +1053,7 @@ function isMacScheme(scheme) {
 }
 
 function schemeKindLabel(scheme, platform, isApp) {
+  if (platform === 'flutter') return t('target.flutterEntry', null, 'Flutter Entry');
   if (platform === 'android') return isApp ? t('target.androidApp', null, 'Android App') : t('target.libraryModule', null, 'Library module');
   if (isMacScheme(scheme)) return isApp ? t('target.macosApp', null, 'macOS App · desktop only') : t('target.macosTarget', null, 'macOS target');
   if (inferOsFamily(scheme) === 'tvos') return isApp ? t('target.tvosApp', null, 'tvOS App') : t('target.tvosTarget', null, 'tvOS target');
@@ -1047,6 +1061,7 @@ function schemeKindLabel(scheme, platform, isApp) {
 }
 
 function schemeIcon(scheme, platform) {
+  if (platform === 'flutter') return ICO.flutter;
   if (platform === 'android') return ICO.android;
   if (isMacScheme(scheme)) return ICO.mac;
   if (inferOsFamily(scheme) === 'tvos') return ICO.tv;
@@ -1054,8 +1069,9 @@ function schemeIcon(scheme, platform) {
 }
 
 function availableConfigs(s) {
-  const android = platformOf(s) === 'android';
-  const base = configurations && configurations.length ? configurations : (android ? ['debug', 'release'] : ['Debug', 'Release']);
+  const plat = platformOf(s);
+  const fallback = plat === 'flutter' ? ['debug', 'profile', 'release'] : plat === 'android' ? ['debug', 'release'] : ['Debug', 'Release'];
+  const base = configurations && configurations.length ? configurations : fallback;
   return Array.from(new Set([...base, s.config.configuration].filter(Boolean)));
 }
 
@@ -1204,6 +1220,35 @@ async function openPreviewFor(udid, key) {
     if (res && !res.attached && res.message) previewNotice = res.message;
     else if (res && res.attached) void loadDevices();
   });
+}
+
+async function sendFlutterSignal(signal) {
+  if (busy) return;
+  busy = 'flutter:' + signal;
+  flutterSignalFeedback = null;
+  if (flutterSignalTimer) { clearTimeout(flutterSignalTimer); flutterSignalTimer = null; }
+  render();
+  try {
+    const res = await window.orca.plugin.request('flutter.signal', { signal }, { timeoutMs: 12000 });
+    if (res && res.ok) {
+      const okLabel = signal === 'hotReload'
+        ? t('flutter.reloaded', null, 'Hot reload triggered')
+        : t('flutter.restarted', null, 'Hot restart triggered');
+      flutterSignalFeedback = { tone: 'ok', text: okLabel };
+    } else {
+      flutterSignalFeedback = { tone: 'err', text: (res && res.message) || 'Failed to signal Flutter app' };
+    }
+  } catch (e) {
+    flutterSignalFeedback = { tone: 'err', text: (e && e.message) || String(e) };
+  } finally {
+    busy = null;
+    render();
+    flutterSignalTimer = setTimeout(() => {
+      flutterSignalFeedback = null;
+      flutterSignalTimer = null;
+      render();
+    }, 2200);
+  }
 }
 
 async function shutdownSim(udid, platform) {
@@ -1653,7 +1698,11 @@ function renderTargetMenu(s) {
   const apps = [...rawApps].sort((a, b) => Number(isMacScheme(a)) - Number(isMacScheme(b)));
   const others = all.filter((sc) => !apps.includes(sc));
   const shown = showAllSchemes ? [...apps, ...others] : apps;
-  const targetHeading = platform === 'android' ? t('target.modules', null, 'Modules') : t('target.targets', null, 'Targets');
+  const targetHeading = platform === 'flutter'
+    ? t('target.entries', null, 'Entry Points')
+    : platform === 'android'
+      ? t('target.modules', null, 'Modules')
+      : t('target.targets', null, 'Targets');
 
   return `
     <div class="target-menu" role="listbox" aria-label="${esc(targetHeading)}">
@@ -1714,12 +1763,22 @@ function renderTargetMenu(s) {
 function renderDevicePopover(s) {
   if (!pickerOpen) return '';
   const platform = platformOf(s);
+  const proj = s.projects.find((p) => p.path === s.config.project) || s.projects[0];
+  const allowedFlutter = (proj && proj.flutterPlatforms && proj.flutterPlatforms.length) ? proj.flutterPlatforms : ['ios', 'android'];
   const targetScheme = s.config.scheme || defaultMobileScheme();
   const wantTv = platform === 'ios' && !isMacScheme(targetScheme) && inferOsFamily(targetScheme) === 'tvos';
-  const allPlat = (devices || []).filter((d) => d.platform === platform);
+  const allPlat = platform === 'flutter'
+    ? (devices || []).filter((d) => allowedFlutter.includes(d.platform) && (d.osFamily || 'ios') !== 'tvos')
+    : (devices || []).filter((d) => d.platform === platform);
+  const hasBothFlutterPlats = platform === 'flutter' &&
+    allPlat.some((d) => d.platform === 'ios') &&
+    allPlat.some((d) => d.platform === 'android');
+  const activeFlutterFilter = hasBothFlutterPlats ? flutterDevFilter : 'all';
   const familyMatched = platform === 'ios' && !showAllDevices
     ? allPlat.filter((d) => (d.osFamily || 'ios') === (wantTv ? 'tvos' : 'ios'))
-    : allPlat;
+    : platform === 'flutter' && activeFlutterFilter !== 'all'
+      ? allPlat.filter((d) => d.platform === activeFlutterFilter)
+      : allPlat;
   const hiddenCount = allPlat.length - familyMatched.length;
   const all = familyMatched.length > 0 ? familyMatched : allPlat;
   const sortLiveFirst = (arr) => [...arr].sort((a, b) => {
@@ -1732,12 +1791,22 @@ function renderDevicePopover(s) {
   const shown = destTab === 'devices' ? phys : sims;
   const chosenUdid = s.config.destination && s.config.destination.udid;
   const wtSimName = s.workspace ? s.workspace.name + (wantTv ? ' Apple TV' : ' iPhone') : '';
-  const canMakeWtSim = platform === 'ios' && !isMacScheme(targetScheme) && destTab === 'simulators' && sims.length > 0 && !sims.some((d) => d.name === wtSimName);
-  const simTabLabel = platform === 'android'
+  const hasIosSims = sims.some((d) => d.platform === 'ios');
+  const canMakeWtSim =
+    ((platform === 'ios' && !isMacScheme(targetScheme)) || (platform === 'flutter' && allowedFlutter.includes('ios') && activeFlutterFilter !== 'android')) &&
+    destTab === 'simulators' &&
+    hasIosSims &&
+    !sims.some((d) => d.platform === 'ios' && d.name === wtSimName);
+  const simTabLabel = platform === 'android' || (platform === 'flutter' && (activeFlutterFilter === 'android' || (allowedFlutter.length === 1 && allowedFlutter[0] === 'android')))
     ? t('picker.emulators', null, 'Emulators')
     : wantTv
       ? t('picker.tvosSimulators', null, 'tvOS Simulators')
       : t('picker.simulators', null, 'Simulators');
+  const flutterFilterLabel = activeFlutterFilter === 'ios'
+    ? t('picker.iosOnly', null, 'iOS only')
+    : activeFlutterFilter === 'android'
+      ? t('picker.androidOnly', null, 'Android only')
+      : t('picker.allCount', { count: allPlat.length }, 'All (' + allPlat.length + ')');
 
   return `
     <div class="device-popover" role="dialog" aria-label="${esc(t('kv.device', null, 'Device'))}">
@@ -1748,6 +1817,7 @@ function renderDevicePopover(s) {
         </div>
         <div style="display:inline-flex;align-items:center;gap:2px">
           ${platform === 'ios' && (hiddenCount > 0 || showAllDevices) ? `<button type="button" class="link-btn" data-act="toggle-all-devices">${esc(showAllDevices ? (wantTv ? t('picker.tvosOnly', null, 'tvOS only') : t('picker.iosOnly', null, 'iOS only')) : t('picker.allCount', { count: allPlat.length }, 'All (' + allPlat.length + ')'))}</button>` : ''}
+          ${hasBothFlutterPlats ? `<button type="button" class="link-btn" data-act="cycle-flutter-filter">${esc(flutterFilterLabel)}</button>` : ''}
           <button type="button" class="icon-btn ghost${devicesLoading ? ' is-spinning' : ''}" data-act="refresh-devices" title="${esc(t('picker.refreshTip', null, 'Refresh devices'))}" ${busy || devicesLoading ? 'disabled' : ''}>${ICO.refresh}</button>
         </div>
       </div>
@@ -1784,7 +1854,7 @@ function renderDevicePopover(s) {
           }).join('')}
         </div>
       ` : `
-        <div class="device-pop-empty">${esc(destTab === 'devices' ? (platform === 'android' ? t('picker.emptyAndroidDevices', null, 'Connect a phone via USB debugging or Wi-Fi.') : t('picker.emptyIosDevices', null, 'Connect an iPhone or Apple TV by cable or Wi-Fi in Xcode.')) : t('picker.emptySimulators', null, 'No available simulators found.'))}</div>
+        <div class="device-pop-empty">${esc(destTab === 'devices' ? (platform === 'flutter' ? t('picker.emptyFlutterDevices', null, 'Connect an iPhone or Android device by cable or Wi-Fi.') : platform === 'android' ? t('picker.emptyAndroidDevices', null, 'Connect a phone via USB debugging or Wi-Fi.') : t('picker.emptyIosDevices', null, 'Connect an iPhone or Apple TV by cable or Wi-Fi in Xcode.')) : t('picker.emptySimulators', null, 'No available simulators found.'))}</div>
       `}
 
       ${canMakeWtSim ? `
@@ -1804,46 +1874,61 @@ function renderLaunchCard(s) {
   const platforms = Array.from(new Set(s.projects.map((p) => p.platform)));
   const samePlatProjs = s.projects.filter((p) => p.platform === platform);
   const proj = s.projects.find((p) => p.path === s.config.project) || s.projects[0];
+  const allowedFlutter = (proj && proj.flutterPlatforms && proj.flutterPlatforms.length) ? proj.flutterPlatforms : ['ios', 'android'];
   const projBase = proj ? proj.label.split('/').pop().replace(/\.(xcworkspace|xcodeproj)$/, '') : 'App';
   const target = s.config.scheme || defaultMobileScheme();
   const title = target ? targetLabel(s, target) : (proj && proj.name) || projBase;
   const canSwitchTarget = (appSchemes && appSchemes.length > 1) || (schemes && schemes.length > 1) || samePlatProjs.length > 1;
-  const targetOsTag = platform === 'android'
-    ? ''
-    : isMacScheme(target)
-      ? 'macOS'
-      : inferOsFamily(target) === 'tvos'
-        ? 'tvOS'
-        : appSchemes.some((a) => inferOsFamily(a) === 'tvos' || isMacScheme(a))
-          ? 'iOS'
-          : '';
+  const targetOsTag = platform === 'flutter'
+    ? 'Flutter'
+    : platform === 'android'
+      ? ''
+      : isMacScheme(target)
+        ? 'macOS'
+        : inferOsFamily(target) === 'tvos'
+          ? 'tvOS'
+          : appSchemes.some((a) => inferOsFamily(a) === 'tvos' || isMacScheme(a))
+            ? 'iOS'
+            : '';
   const dest = s.config.destination;
   const devObj = (devices || []).find((d) => dest && d.udid === dest.udid);
   const shortDest = dest ? dest.name.replace(/^.*?[’']s\s+/, '') : t('picker.automatic', null, 'Automatic');
+  const destIsAndroid = devObj ? devObj.platform === 'android' : dest ? dest.platform === 'android' : platform === 'android';
   const destHint = !dest
     ? ''
     : devObj && devObj.kind === 'device'
       ? (devObj.state === 'connected' ? (devObj.transport === 'cable' ? t('dev.cable', null, 'Cable') : t('dev.wifi', null, 'Wi-Fi')) : localizeUnavailableReason(devObj.unavailableReason || 'Offline'))
       : devObj && devObj.state === 'booted'
-        ? (platform === 'android' ? t('dev.running', null, 'Running') : t('dev.booted', null, 'Booted'))
+        ? (destIsAndroid ? t('dev.running', null, 'Running') : t('dev.booted', null, 'Booted'))
         : '';
-  const icon = deviceSvg(dest && dest.name, platform, dest && dest.osFamily, devObj && devObj.deviceType);
+  const icon = platform === 'flutter'
+    ? (dest ? deviceSvg(dest.name, dest.platform, dest.osFamily, devObj && devObj.deviceType) : ICO.flutter)
+    : deviceSvg(dest && dest.name, platform, dest && dest.osFamily, devObj && devObj.deviceType);
   const dur = run.phase === 'running' && run.startedAt ? formatDuration(run.startedAt) : '';
   const prog = active ? progressOf(run) : 0;
   const env = s.workspace && s.workspace.environment;
-  const previewTarget = supportsPreview(dest) ? dest : (!dest ? (devices || []).find((d) => d.platform === platform && supportsPreview(d)) : null);
+  const previewTarget = supportsPreview(dest)
+    ? dest
+    : (!dest
+      ? (devices || []).find((d) =>
+          (platform === 'flutter' ? allowedFlutter.includes(d.platform) && (d.osFamily || 'ios') !== 'tvos' : d.platform === platform) &&
+          supportsPreview(d)
+        )
+      : null);
   const canPrev = Boolean(previewTarget);
+  const canHotReload = run.phase === 'running' && run.platform === 'flutter' && run.hotReloadSupported !== false;
   const cfgs = availableConfigs(s);
-  const curCfg = s.config.configuration || (platform === 'android' ? 'debug' : 'Debug');
+  const curCfg = s.config.configuration || (platform === 'ios' ? 'Debug' : 'debug');
   const isRel = isReleaseConfig(curCfg);
-  const showFooter = canPrev || previewLink || (!env && s.canNavigate && run.terminalId && live) || run.phase === 'running';
+  const showFooter = canPrev || canHotReload || previewLink || (!env && s.canNavigate && run.terminalId && live) || run.phase === 'running';
+  const platformLabel = (p) => (p === 'flutter' ? 'Flutter' : p === 'ios' ? 'iOS' : 'Android');
 
   return `
     <div class="card is-launch${isErr ? ' is-danger' : ''}">
       ${platforms.length > 1 ? `
         <div style="margin-bottom:12px">
           <div class="seg-track">
-            ${platforms.map((p) => `<button type="button" class="seg-btn${p === platform ? ' active' : ''}" data-act="set-platform" data-platform="${p}" ${busy || p === platform ? 'disabled' : ''}>${p === 'ios' ? 'iOS' : 'Android'}</button>`).join('')}
+            ${platforms.map((p) => `<button type="button" class="seg-btn${p === platform ? ' active' : ''}" data-act="set-platform" data-platform="${p}" ${busy || p === platform ? 'disabled' : ''}>${platformLabel(p)}</button>`).join('')}
           </div>
         </div>
       ` : ''}
@@ -1925,10 +2010,13 @@ function renderLaunchCard(s) {
         <div class="hairline"></div>
         <div class="actions-row">
           ${canPrev ? `<button type="button" class="btn ${run.phase === 'running' ? 'btn-primary' : 'btn-secondary'}" data-act="open-preview" data-udid="${esc(previewTarget.udid)}" ${busy ? 'disabled' : ''}>${ICO.preview}<span>${esc(t('btn.preview', null, 'Preview'))}</span></button>` : ''}
-          ${run.phase === 'running' ? `<button type="button" class="btn ${!canPrev ? 'btn-primary' : 'btn-secondary'}" data-act="main-logs" ${busy ? 'disabled' : ''}>${ICO.terminal}<span>${esc(inlineLogs[wsKey(s.workspace)] && inlineLogs[wsKey(s.workspace)].open ? t('btn.hideLogs', null, 'Hide logs') : t('btn.logs', null, 'Logs'))}</span></button>` : ''}
+          ${canHotReload ? `<button type="button" class="btn ${!canPrev ? 'btn-primary' : 'btn-secondary'}" data-act="flutter-reload" title="${esc(t('btn.hotReloadTip', null, 'Flutter Hot Reload (SIGUSR1)'))}" ${busy ? 'disabled' : ''}>${ICO.zap}<span>${esc(t('btn.hotReload', null, 'Hot Reload'))}</span></button>` : ''}
+          ${canHotReload ? `<button type="button" class="btn btn-secondary" data-act="flutter-restart" title="${esc(t('btn.hotRestartTip', null, 'Flutter Hot Restart (SIGUSR2)'))}" ${busy ? 'disabled' : ''}>${ICO.refresh}<span>${esc(t('btn.hotRestart', null, 'Hot Restart'))}</span></button>` : ''}
+          ${run.phase === 'running' ? `<button type="button" class="btn ${!canPrev && !canHotReload ? 'btn-primary' : 'btn-secondary'}" data-act="main-logs" ${busy ? 'disabled' : ''}>${ICO.terminal}<span>${esc(inlineLogs[wsKey(s.workspace)] && inlineLogs[wsKey(s.workspace)].open ? t('btn.hideLogs', null, 'Hide logs') : t('btn.logs', null, 'Logs'))}</span></button>` : ''}
           ${!env && s.canNavigate && run.terminalId && live ? `<button type="button" class="btn btn-secondary" data-act="open-terminal" ${busy ? 'disabled' : ''}>${ICO.terminal}<span>${esc(t('btn.terminal', null, 'Terminal'))}</span></button>` : ''}
           ${previewLink ? `<button type="button" class="link-btn" data-act="open-browser">${esc(t('btn.openInBrowser', null, 'Open in Browser'))}</button>` : ''}
         </div>
+        ${flutterSignalFeedback ? `<div class="ai-status${flutterSignalFeedback.tone === 'err' ? ' err' : ''}" style="margin-top:8px">${flutterSignalFeedback.tone === 'err' ? '' : ICO.check}<span>${esc(flutterSignalFeedback.text)}</span></div>` : ''}
       ` : ''}
     </div>
   `;
@@ -1943,8 +2031,9 @@ function renderOtherRuns(s, standalone) {
     const active = isActivePhase(r.phase);
     const live = active || r.phase === 'running';
     const isErr = r.phase === 'failed' || r.phase === 'crashed';
-    const icon = deviceSvg(r.destinationName, r.platform || 'ios', r.destinationOsFamily);
-    const canPrev = Boolean(r.destinationUdid && r.destinationKind && r.platform && supportsPreview({ platform: r.platform, kind: r.destinationKind, osFamily: r.destinationOsFamily }));
+    const runDestPlat = r.destinationPlatform || (r.platform === 'android' ? 'android' : 'ios');
+    const icon = deviceSvg(r.destinationName, runDestPlat, r.destinationOsFamily);
+    const canPrev = Boolean(r.destinationUdid && r.destinationKind && runDestPlat && supportsPreview({ platform: runDestPlat, kind: r.destinationKind, osFamily: r.destinationOsFamily }));
     const dur = r.phase === 'running' && r.startedAt ? formatDuration(r.startedAt) : '';
     const prog = active ? progressOf(r) : 0;
     const key = wsKey(ws);
@@ -2194,7 +2283,7 @@ function render() {
         chunks.push(renderOtherRuns(s, true));
         chunks.push(`<div class="footnote">${ICO.folder}<span>${esc(t('empty.noWorktreeFootnote', null, 'No active worktree — open a mobile project to build here.'))}</span></div>`);
       } else {
-        chunks.push(`<div class="empty"><div class="icon-tile">${ICO.rocket}</div><h3>${esc(t('empty.noWorktreeTitle', null, 'No active worktree'))}</h3><p>${esc(t('empty.noWorktreeDesc', null, 'Open a worktree with an Xcode project or Gradle build.'))}</p></div>`);
+        chunks.push(`<div class="empty"><div class="icon-tile">${ICO.rocket}</div><h3>${esc(t('empty.noWorktreeTitle', null, 'No active worktree'))}</h3><p>${esc(t('empty.noWorktreeDesc', null, 'Open a worktree with an Xcode, Gradle, or Flutter project.'))}</p></div>`);
       }
     } else if (s.workspace.environment && s.remoteError) {
       chunks.push(renderRemoteSetup(s));
@@ -2202,9 +2291,9 @@ function render() {
     } else if (!s.projects || s.projects.length === 0) {
       if (s.otherRuns && s.otherRuns.length > 0) {
         chunks.push(renderOtherRuns(s, true));
-        chunks.push(`<div class="footnote">${ICO.folder}<span>${esc(t('empty.noAppFootnote', { name: s.workspace.name }, s.workspace.name + ' — no Xcode or Gradle project in this worktree.'))}</span></div>`);
+        chunks.push(`<div class="footnote">${ICO.folder}<span>${esc(t('empty.noAppFootnote', { name: s.workspace.name }, s.workspace.name + ' — no Xcode, Gradle, or Flutter project in this worktree.'))}</span></div>`);
       } else {
-        chunks.push(`<div class="empty"><div class="icon-tile">${ICO.rocket}</div><h3>${esc(t('empty.noAppTitle', null, 'No mobile app here'))}</h3><p>${esc(t('empty.noAppDesc', { name: s.workspace.name }, 'No Xcode project or Gradle build found in ' + s.workspace.name + '.'))}</p></div>`);
+        chunks.push(`<div class="empty"><div class="icon-tile">${ICO.rocket}</div><h3>${esc(t('empty.noAppTitle', null, 'No mobile app here'))}</h3><p>${esc(t('empty.noAppDesc', { name: s.workspace.name }, 'No Xcode, Gradle, or Flutter project found in ' + s.workspace.name + '.'))}</p></div>`);
       }
     } else {
       chunks.push(renderLaunchCard(s));
@@ -2373,6 +2462,14 @@ root.addEventListener('click', (ev) => {
     ev.stopPropagation();
     showAllDevices = !showAllDevices;
     render();
+  } else if (act === 'cycle-flutter-filter') {
+    ev.stopPropagation();
+    flutterDevFilter = flutterDevFilter === 'all' ? 'ios' : flutterDevFilter === 'ios' ? 'android' : 'all';
+    render();
+  } else if (act === 'flutter-reload') {
+    void sendFlutterSignal('hotReload');
+  } else if (act === 'flutter-restart') {
+    void sendFlutterSignal('hotRestart');
   } else if (act === 'match-device') {
     const sc = state.config.scheme || defaultMobileScheme();
     if (sc) void updateConfig('scheme', { scheme: sc });

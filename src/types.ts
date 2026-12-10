@@ -1,8 +1,11 @@
 // Shapes shared by the worker, the panel and the platform adapters. Plain JSON only: they cross
 // the panel <-> worker bridge and live in orca.storage.
 
+/** Physical/simulated device OS families Angel MobileBridge targets. */
+export type DevicePlatform = 'ios' | 'android'
+
 /** Platforms Angel MobileBridge knows how to build. */
-export type Platform = 'ios' | 'android'
+export type Platform = 'ios' | 'android' | 'flutter'
 
 /** Apple OS family for an iOS/tvOS destination. Defaults to `'ios'` when omitted. */
 export type AppleOsFamily = 'ios' | 'tvos'
@@ -23,7 +26,7 @@ export type RemoteTransportKind = 'local' | 'bridge' | 'ssh'
 
 /** What a workspace remembers as "run here". */
 export type Destination = {
-  platform: Platform
+  platform: DevicePlatform
   kind: DestinationKind
   /** iOS/tvOS: the UDID. Android: the AVD name for an emulator, the adb serial for a device. */
   udid: string
@@ -49,16 +52,19 @@ export type Device = Destination & {
   runtimeId?: string
 }
 
-/** An Xcode workspace or project, or a Gradle build, found in the worktree. `path` is absolute:
- *  the .xcworkspace/.xcodeproj, or the folder with settings.gradle(.kts). */
+/** An Xcode workspace/project, Gradle build, or Flutter app found in the worktree. `path` is
+ *  absolute: the .xcworkspace/.xcodeproj, the folder with settings.gradle(.kts), or the Flutter
+ *  folder with pubspec.yaml. */
 export type ProjectRef = {
   platform: Platform
-  kind: 'workspace' | 'project' | 'gradle'
+  kind: 'workspace' | 'project' | 'gradle' | 'flutter'
   path: string
   /** Path relative to the worktree, for display. */
   label: string
-  /** Gradle's rootProject.name, the app's name on Android. */
+  /** Gradle's rootProject.name or Flutter's pubspec.yaml name. */
   name?: string
+  /** Flutter only: which mobile runner folders exist (`['ios', 'android']`, `['ios']`, or `['android']`). */
+  flutterPlatforms?: DevicePlatform[]
   /** Optional 96x96 PNG data URI for the project's real App Icon. */
   icon?: string
 }
@@ -113,10 +119,13 @@ export type RunState = {
   destinationName?: string
   destinationUdid?: string
   destinationKind?: DestinationKind
+  destinationPlatform?: DevicePlatform
   destinationOsFamily?: AppleOsFamily
   scheme?: string
   /** Which app ran: older saved runs lack it. */
   platform?: Platform
+  /** True when the active Flutter run supports Hot Reload (`SIGUSR1`) and Hot Restart (`SIGUSR2`). */
+  hotReloadSupported?: boolean
   /** Transport that started this run (`local`, `bridge`, or `ssh`). */
   transport?: RemoteTransportKind
   /** Optional 96x96 PNG data URI of the running app's icon. */

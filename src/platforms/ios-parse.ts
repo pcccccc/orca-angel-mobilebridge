@@ -315,8 +315,10 @@ export function extractBuildErrors(log: string, max = 12): string[] {
     const raw = lines[i]!
     const line = raw.trim()
     if (
-      // xcodebuild, devicectl, then Gradle: Kotlin's `e: file:///…`, javac/aapt `ERROR:`, Gradle's summary.
-      !/(\berror:|❌|fatal error|\*\* BUILD FAILED \*\*|Command \w+ failed|xcodebuild: error|Underlying Error:|✗ |^e: |^ERROR:|FAILURE: Build failed|^> Task \S+ FAILED|^> (?!Task |Configure ))/.test(line) ||
+      // xcodebuild, devicectl, Gradle (Kotlin `e: file:///…`, javac/aapt `ERROR:`), and Flutter/Dart errors.
+      !/(\berror:|:\d+:\d+:\s*Error:|^Error:|❌|fatal error|\*\* BUILD FAILED \*\*|Command \w+ failed|xcodebuild: error|Underlying Error:|✗ |^e: |^ERROR:|FAILURE: Build failed|^> Task \S+ FAILED|^> (?!Task |Configure )|Target kernel_snapshot_program failed:|Exception: Gradle task .* failed|Could not build the application for|Failed to build (?:iOS|Android) app|\(Xcode\):|Unhandled exception:)/.test(
+        line
+      ) ||
       /^\s*$/.test(line)
     ) {
       continue

@@ -1,5 +1,5 @@
 // HTTP JSON-RPC client talking to a remote Angel MobileBridge Bridge Server.
-import type { Device, Platform, ProjectRef } from '../types'
+import type { Device, DevicePlatform, Platform, ProjectRef } from '../types'
 import {
   RemoteAuthError,
   type RemoteBackend,
@@ -90,12 +90,16 @@ export class BridgeClient implements RemoteBackend {
     return (await this.rpc<{ udid: string }>('simulator.create', { name, base }, 30_000)).udid
   }
 
-  async shutdownSimulator(platform: Platform, udid: string): Promise<void> {
+  async shutdownSimulator(platform: DevicePlatform, udid: string): Promise<void> {
     await this.rpc('simulator.shutdown', { platform, udid }, 25_000)
   }
 
   startRun(request: RemoteRunStartRequest): Promise<RemoteRunStartResult> {
     return this.rpc<RemoteRunStartResult>('run.start', request as unknown as Record<string, unknown>, 30_000)
+  }
+
+  signalFlutter(params: { statusFile: string; pid: number; signal: 'hotReload' | 'hotRestart' }): Promise<{ ok: boolean; message: string }> {
+    return this.rpc<{ ok: boolean; message: string }>('run.signal', params as unknown as Record<string, unknown>, 10_000)
   }
 
   pollRun(params: {

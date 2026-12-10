@@ -9,13 +9,13 @@
 <h1 align="center">Angel MobileBridge</h1>
 
 <p align="center">
-  Build, run, and interactively preview <strong>iOS</strong>, <strong>tvOS</strong>, and <strong>Android</strong> apps across <strong>local and paired remote Macs</strong> — directly inside <a href="https://github.com/stablyai/orca">Orca</a>.
+  Build, run, and interactively preview <strong>iOS</strong>, <strong>tvOS</strong>, <strong>Android</strong>, and <strong>Flutter</strong> apps across <strong>local and paired remote Macs</strong> — directly inside <a href="https://github.com/stablyai/orca">Orca</a>.
 </p>
 
 <p align="center">
-  <code>v1.1.1</code> &nbsp;·&nbsp;
+  <code>v1.1.2</code> &nbsp;·&nbsp;
   <code>MIT License</code> &nbsp;·&nbsp;
-  <code>iOS · tvOS · Android</code> &nbsp;·&nbsp;
+  <code>iOS · tvOS · Android · Flutter</code> &nbsp;·&nbsp;
   <code>iPhone Duo</code> &nbsp;·&nbsp;
   <code>11 Languages</code> &nbsp;·&nbsp;
   <code>Orca ≥ 1.4.259</code>
@@ -26,7 +26,7 @@
   <a href="#gallery">Gallery</a> &nbsp;·&nbsp;
   <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
   <a href="#remote-mac-setup--security">Remote Bridge</a> &nbsp;·&nbsp;
-  <a href="#compatibility-matrix-v111">Compatibility</a> &nbsp;·&nbsp;
+  <a href="#compatibility-matrix-v112">Compatibility</a> &nbsp;·&nbsp;
   <a href="#roadmap">Roadmap</a> &nbsp;·&nbsp;
   <a href="#reference">CLI &amp; Settings</a>
 </p>
@@ -123,13 +123,14 @@ Both **Angel MobileBridge** and **Device Preview** automatically follow Orca Des
 |:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | `en` | `zh` | `zh-Hant` | `ko` | `ja` | `es` | `fr` | `pt` | `ru` | `tr` | `de` |
 
-## Compatibility Matrix (`v1.1.1`)
+## Compatibility Matrix (`v1.1.2`)
 
 | Capability | Status | Notes |
 |---|---|---|
 | Local iOS / tvOS Simulators (Xcode 27+) | **Tested** | Includes foldable **iPhone Duo** & Apple TV 4K |
 | Local Physical iPhone / iPad (iOS 17+ / CoreDevice) | **Tested** | USB & Wi-Fi via `devicectl`; build → install → live console → stop |
 | Local & Remote Android Emulator (Gradle + Live Preview) | **Tested** | Native Gradle build/install + live ImageIO JPEG preview (`~24 KB`/frame) & touch/button controls inside Device Preview |
+| Local & Remote Flutter Apps (iOS & Android + Hot Reload) | **Tested** | Auto-detects `pubspec.yaml`, entry points (`lib/main*.dart`), `debug`/`profile`/`release` + flavors, one-click Hot Reload (`SIGUSR1`) & Hot Restart (`SIGUSR2`), live Device Preview |
 | Remote Mac via LAN Bridge Server | **Tested** | Native builds, live logs, one-click guided setup, interactive MJPEG preview |
 | Remote Mac via SSH ControlMaster Fallback | **Tested** | Automatic fallback when Bridge Server is disabled or unreachable |
 | Remote Mac via Tailscale / WireGuard / HTTPS Proxy | **Beta** | Adaptive congestion scaling (`720p/560p/420p`), HTTPS stream, `X-Accel-Buffering: no`; broader WAN testing ongoing |
@@ -153,7 +154,8 @@ Planned improvements currently in progress and next up:
 
 ### Zero-Config WAN & Cross-Framework Ecosystem
 - [ ] **Auto-Discover Tailscale & WireGuard Endpoints** — Automatically detect Tailscale MagicDNS / WireGuard addresses during guided setup so internet-paired Macs connect without manual URL entry.
-- [ ] **Flutter & React Native / Expo Support** — Native detection of `pubspec.yaml` and Expo/RN workspaces with one-click Hot Reload (`r` / `R`) and Metro integration.
+- [x] **Flutter Project Support** — Native detection of `pubspec.yaml` (including plugin `example/` apps and FVM SDKs), multi-entry (`lib/main*.dart`) & flavor support, unified iOS + Android device picking, one-click Hot Reload (`SIGUSR1`) / Hot Restart (`SIGUSR2`), and CLI `mobilebridge reload` / `restart`.
+- [ ] **React Native / Expo Support** — Native detection of Expo/RN workspaces with Metro integration and one-click Fast Refresh / reload.
 
 ## Reference
 
@@ -163,7 +165,9 @@ Planned improvements currently in progress and next up:
 Angel MobileBridge writes a lightweight bash CLI shim inside its per-user `0700` work folder (`"$(getconf DARWIN_USER_TEMP_DIR)orca-angel-mobilebridge-$(id -u)/mobilebridge"`). Run **Angel MobileBridge: Install CLI Symlink** if you want an opt-in `~/.local/bin/mobilebridge` symlink on your `PATH`, so scripts and coding agents can trigger builds that stay synced with Orca's UI and status bar:
 
 ```bash
-mobilebridge run [--ios | --android] [--device [NAME] | --simulator [NAME]] [--scheme NAME] [--configuration NAME] [--follow | --no-wait]
+mobilebridge run [--ios | --android | --flutter] [--device [NAME] | --simulator [NAME]] [--scheme NAME] [--configuration NAME] [--follow | --no-wait]
+mobilebridge reload
+mobilebridge restart
 mobilebridge status
 mobilebridge stop
 mobilebridge devices
