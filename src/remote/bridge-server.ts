@@ -318,6 +318,134 @@ const ANDROID_KEYCODES: Record<string, number> = {
   recents: 187
 }
 
+export const ANDROID_KEY_INPUT_CODES: Record<string, number> = {
+  Backspace: 67,
+  Delete: 112,
+  Enter: 66,
+  Tab: 61,
+  Escape: 111,
+  Space: 62,
+  ArrowUp: 19,
+  ArrowDown: 20,
+  ArrowLeft: 21,
+  ArrowRight: 22,
+  Home: 122,
+  End: 123
+}
+
+export const ALLOWED_KEYS = new Set(Object.keys(ANDROID_KEY_INPUT_CODES))
+
+/** Converts short US-ASCII text into safe `adb shell input` lines for the persistent stdin pool.
+ *  Returns `null` for non-ASCII, `%` (which Android `input text` interprets as `%s` space),
+ *  control characters other than `\n`/`\t`, or long pastes so they fall back to `orca emulator type`. */
+export function buildAndroidTextShellCommands(text: string): string[] | null {
+  if (!text || text.length > 256) return null
+  if (!/^[\t\n\x20-\x7e]+$/.test(text) || text.includes('%')) return null
+  const cmds: string[] = []
+  let buf = ''
+  const flushBuf = () => {
+    if (!buf) return
+    cmds.push(`input text '${buf.replace(/'/g, "'\\''")}'`)
+    buf = ''
+  }
+  for (const ch of text) {
+    if (ch === '\n') {
+      flushBuf()
+      cmds.push('input keyevent 66')
+    } else if (ch === '\t') {
+      flushBuf()
+      cmds.push('input keyevent 61')
+    } else if (ch === ' ') {
+      flushBuf()
+      cmds.push('input keyevent 62')
+    } else {
+      buf += ch
+    }
+  }
+  flushBuf()
+  return cmds.length ? cmds : null
+}
+
+export function isServeSimAscii(text: string): boolean {
+  return text.length > 0 && text.length <= 512 && /^[\t\n\x20-\x7e]+$/.test(text)
+}
+
+const IOS_DELETE_KEY_RE =
+  /^(delete|backspace|删除|退格|刪除|削除|삭제|supprimer|löschen|borrar|apagar|удалить|sil)$/i
+const IOS_KEYBOARD_SIBLING_RE =
+  /^(space|空格|空白|return|enter|search|go|done|send|next|join|route|continue|换行|換行|回车|回車|搜索|搜尋|前往|完成|发送|傳送|下一项|下一項|shift|大写|大寫|more,\s*(numbers|letters|symbols)|numbers|letters|123|abc|dictation|听写|聽寫|emoji|表情符号|表情符號|next keyboard|下一个键盘|下一個鍵盤|改行|検索|スペース|스페이스|이동|완료|줄바꿈)$/i
+
+/** Locates the iOS on-screen software keyboard's Delete key in an `orca emulator ax --json` payload.
+ *  Strictly requires at least one other recognizable iOS keyboard sibling key in the bottom half
+ *  of the screen so we never accidentally tap an in-app "Delete" button. */
+export function findIosKeyboardDeleteCoords(axPayload: unknown): { x: number; y: number } | null {
+  type NodeInfo = { label: string; id: string; x: number; y: number; w: number; h: number }
+  const bottomNodes: NodeInfo[] = []
+  const seen = new Set<object>()
+
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== 'object') return
+    if (seen.has(node)) return
+    seen.add(node)
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item)
+      return
+    }
+    const obj = node as Record<string, unknown>
+    const frame = (obj.frame ?? obj.bounds) as Record<string, unknown> | undefined
+    if (frame && typeof frame === 'object') {
+      const x = Number(frame.x)
+      const y = Number(frame.y)
+      const w = Number(frame.width ?? frame.w)
+      const h = Number(frame.height ?? frame.h)
+      if (
+        Number.isFinite(x) &&
+        Number.isFinite(y) &&
+        Number.isFinite(w) &&
+        Number.isFinite(h) &&
+        x >= -0.02 &&
+        y >= 0.5 &&
+        w > 0 &&
+        w <= 0.55 &&
+        h > 0 &&
+        h <= 0.16
+      ) {
+        const label = String(obj.label ?? obj.title ?? '').trim()
+        const id = String(obj.identifier ?? '').trim()
+        if (label || id) bottomNodes.push({ label, id, x, y, w, h })
+      }
+    }
+    for (const key of ['result', 'tree', 'children', 'elements', 'nodes']) {
+      if (key in obj) walk(obj[key])
+    }
+  }
+
+  walk(axPayload)
+  if (bottomNodes.length < 2) return null
+
+  const del = bottomNodes.find(
+    (n) =>
+      n.y >= 0.55 &&
+      n.w <= 0.28 &&
+      n.h <= 0.14 &&
+      (IOS_DELETE_KEY_RE.test(n.label) || IOS_DELETE_KEY_RE.test(n.id))
+  )
+  if (!del) return null
+
+  const hasSibling = bottomNodes.some(
+    (n) =>
+      n !== del &&
+      n.y >= 0.55 &&
+      (IOS_KEYBOARD_SIBLING_RE.test(n.label) || IOS_KEYBOARD_SIBLING_RE.test(n.id))
+  )
+  if (!hasSibling) return null
+
+  return {
+    x: Number(Math.max(0.01, Math.min(0.99, del.x + del.w / 2)).toFixed(4)),
+    y: Number(Math.max(0.01, Math.min(0.99, del.y + del.h / 2)).toFixed(4))
+  }
+}
+
 /** Persistent `adb -s <serial> shell` stdin pool for ~30-60ms Android touch/button injection
  *  without paying the ~1s `orca` CLI cold-start cost on every tap or swipe. */
 class AndroidShellInputPool {
@@ -402,6 +530,21 @@ class AndroidShellInputPool {
       const code = ANDROID_KEYCODES[String(body.name ?? '')]
       if (!code) return false
       return this.writeLine(serial, `input keyevent ${code}`)
+    }
+    if (action === 'key') {
+      const key = String(body.key ?? '')
+      const code = ANDROID_KEY_INPUT_CODES[key]
+      if (!code) return false
+      const count = Math.max(1, Math.min(20, Math.round(Number(body.count) || 1)))
+      const lines = Array.from({ length: count }, () => `input keyevent ${code}`).join('\n')
+      return this.writeLine(serial, lines)
+    }
+    if (action === 'type') {
+      const text = String(body.text ?? '')
+      if (!text) return true
+      const cmds = buildAndroidTextShellCommands(text)
+      if (!cmds) return false
+      return this.writeLine(serial, cmds.join('\n'))
     }
     if (action === 'tap') {
       const x = Math.max(0, Math.min(1, Number(body.x)))
@@ -548,13 +691,74 @@ async function unblockIosSimulatorInput(session: PreviewSession): Promise<void> 
   if (reattached.streamUrl) session.streamUrl = reattached.streamUrl
 }
 
+type SoftDeleteCacheEntry = { coords: { x: number; y: number } | null; expiresAt: number }
+const iosSoftDeleteCache = new Map<string, SoftDeleteCacheEntry>()
+
+function clearIosSoftDeleteCache(udid?: string): void {
+  if (!udid) {
+    iosSoftDeleteCache.clear()
+    return
+  }
+  iosSoftDeleteCache.delete(udid)
+}
+
+async function resolveIosSoftDeleteCoords(
+  orcaBin: string,
+  session: PreviewSession,
+  scope: string[]
+): Promise<{ x: number; y: number } | null> {
+  const cached = iosSoftDeleteCache.get(session.udid)
+  if (cached && cached.expiresAt > Date.now()) return cached.coords
+  try {
+    const { stdout } = await exec(orcaBin, ['emulator', 'ax', ...scope], { timeoutMs: 5_000 })
+    const start = stdout.indexOf('{')
+    if (start >= 0) {
+      const parsed = JSON.parse(stdout.slice(start)) as unknown
+      const coords = findIosKeyboardDeleteCoords(parsed)
+      iosSoftDeleteCache.set(session.udid, { coords, expiresAt: Date.now() + (coords ? 8_000 : 4_000) })
+      return coords
+    }
+  } catch {
+    // Ignore AX lookup failures and cache a brief negative result.
+  }
+  iosSoftDeleteCache.set(session.udid, { coords: null, expiresAt: Date.now() + 4_000 })
+  return null
+}
+
+/** Sends US-ASCII text/Enter/Tab on iOS Simulator via `serve-sim type --file` so keystrokes arrive
+ *  as real HID keyboard events (faster than Cmd+V paste and free of iOS Smart-Insert extra spaces). */
+async function typeViaServeSimFile(orcaBin: string, scope: string[], text: string): Promise<boolean> {
+  const dir = await workDir()
+  const tmpFile = join(dir, `type-${randomBytes(6).toString('hex')}.txt`)
+  if (/\s/.test(tmpFile)) return false
+  try {
+    await writeFile(tmpFile, text, { encoding: 'utf8', mode: 0o600 })
+    await runOrcaEmulatorCmd(orcaBin, ['emulator', 'exec', '--command', `type --file ${tmpFile}`, ...scope], 10_000)
+    return true
+  } catch (e) {
+    const err = e as { code?: string; status?: number }
+    if (err.code === 'emulator_input_blocked' || err.status === 409) throw e
+    return false
+  } finally {
+    await rm(tmpFile, { force: true }).catch(() => undefined)
+  }
+}
+
+const TVOS_KEY_TO_BUTTON: Record<string, string> = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  Enter: 'select',
+  Escape: 'menu',
+  Space: 'play_pause'
+}
+
 async function dispatchPreviewInput(session: PreviewSession, body: Record<string, unknown>): Promise<void> {
   const orcaBin = resolveOrcaBinary()
   const scope = ['--device', session.udid, '--worktree', worktreeSelector(session.workspaceId), '--json']
-  const runOrca = (args: string[]) =>
-    process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI === '1'
-      ? Promise.resolve()
-      : runOrcaEmulatorCmd(orcaBin, args, 10_000)
+  const cliDisabled = process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI === '1'
+  const runOrca = (args: string[]) => (cliDisabled ? Promise.resolve() : runOrcaEmulatorCmd(orcaBin, args, 10_000))
   const action = String(body.action ?? '')
   if (action === 'unblock') {
     await unblockIosSimulatorInput(session)
@@ -598,8 +802,61 @@ async function dispatchPreviewInput(session: PreviewSession, body: Record<string
   if (action === 'type') {
     const text = String(body.text ?? '')
     if (!text) return
+    if (session.platform !== 'android' && !cliDisabled && isServeSimAscii(text)) {
+      const ok = await typeViaServeSimFile(orcaBin, scope, text)
+      if (ok) return
+    }
     await runOrca(['emulator', 'type', text, ...scope])
     return
+  }
+  if (action === 'key') {
+    const key = String(body.key ?? '')
+    if (!ALLOWED_KEYS.has(key)) throw Object.assign(new Error(`Unsupported key: ${key}`), { status: 400 })
+    const count = Math.max(1, Math.min(20, Math.round(Number(body.count) || 1)))
+    if (session.platform === 'android') {
+      const code = ANDROID_KEY_INPUT_CODES[key]!
+      if (!cliDisabled) {
+        for (let i = 0; i < count; i++) {
+          await runOrca(['emulator', 'exec', '--command', `input keyevent ${code}`, ...scope])
+        }
+      }
+      return
+    }
+    if (session.osFamily === 'tvos') {
+      const btn = TVOS_KEY_TO_BUTTON[key]
+      if (btn) {
+        for (let i = 0; i < count; i++) {
+          await runOrca(['emulator', 'button', btn, ...scope])
+        }
+        return
+      }
+    }
+    if (key === 'Enter' || key === 'Tab' || key === 'Space') {
+      const ch = key === 'Enter' ? '\n' : key === 'Tab' ? '\t' : ' '
+      const seq = ch.repeat(count)
+      if (!cliDisabled) {
+        const ok = await typeViaServeSimFile(orcaBin, scope, seq)
+        if (!ok) await runOrca(['emulator', 'type', seq, ...scope])
+      }
+      return
+    }
+    if (key === 'Backspace' && !cliDisabled) {
+      const coords = await resolveIosSoftDeleteCoords(orcaBin, session, scope)
+      if (coords) {
+        for (let i = 0; i < count; i++) {
+          await runOrca(['emulator', 'tap', String(coords.x), String(coords.y), ...scope])
+        }
+        return
+      }
+    }
+    throw Object.assign(
+      new Error(
+        key === 'Backspace'
+          ? 'iOS Simulator CLI cannot send hardware Backspace while the on-screen keyboard is hidden'
+          : `Key ${key} is not supported by Orca iOS Simulator CLI`
+      ),
+      { status: 422, code: 'ios_key_unsupported' }
+    )
   }
   if (action === 'button') {
     const name = String(body.name ?? '')
@@ -610,6 +867,7 @@ async function dispatchPreviewInput(session: PreviewSession, body: Record<string
   if (action === 'rotate') {
     const orientation = String(body.orientation ?? '')
     if (!ALLOWED_ORIENTATIONS.has(orientation)) throw Object.assign(new Error(`Unsupported orientation: ${orientation}`), { status: 400 })
+    clearIosSoftDeleteCache(session.udid)
     await runOrca(['emulator', 'rotate', orientation, ...scope])
     return
   }
@@ -617,7 +875,8 @@ async function dispatchPreviewInput(session: PreviewSession, body: Record<string
     const rawAngle = Number(body.angle)
     if (!Number.isFinite(rawAngle)) throw Object.assign(new Error('Invalid fold angle'), { status: 400 })
     const deg = Math.round(Math.max(0, Math.min(180, rawAngle)))
-    if (process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI !== '1') {
+    clearIosSoftDeleteCache(session.udid)
+    if (!cliDisabled) {
       await runOrcaEmulatorCmd(orcaBin, ['emulator', 'exec', '--command', `fold ${deg}`, ...scope], 18_000)
     }
     return
@@ -625,7 +884,7 @@ async function dispatchPreviewInput(session: PreviewSession, body: Record<string
   if (action === 'appearance') {
     const style = String(body.style ?? '')
     if (!ALLOWED_APPEARANCES.has(style)) throw Object.assign(new Error(`Unsupported appearance: ${style}`), { status: 400 })
-    if (process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI === '1') return
+    if (cliDisabled) return
     if (session.platform === 'android') {
       await runOrca(['emulator', 'exec', '--command', `cmd uimode night ${style === 'dark' ? 'yes' : 'no'}`, ...scope])
     } else {
@@ -716,6 +975,7 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
       if (s.udid === udid) previewSessions.delete(ticket)
     }
     orientationByUdid.delete(udid)
+    clearIosSoftDeleteCache(udid)
     androidShellInput.evict(udid)
   }
 
@@ -1592,6 +1852,7 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
       }
       activeH264Procs.clear()
       androidShellInput.closeAll()
+      clearIosSoftDeleteCache()
       previewSessions.clear()
       return new Promise((resolveClose) => {
         server.closeAllConnections?.()

@@ -3,16 +3,23 @@ import { mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from
 import { createServer, request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import vm from 'node:vm'
 import { assert, test } from 'orca/testing'
 import { installCliSymlink, parseRequest, removeCliSymlink } from '../cli'
 import { REMOTE_BRIDGE_ENABLE_CMD } from '../orca-cli'
 import { isSafeDeviceId } from '../platforms'
 import { workDir } from '../platforms/runner'
 import { BridgeClient } from './bridge-client'
-import { startBridgeServer } from './bridge-server'
+import {
+  buildAndroidTextShellCommands,
+  findIosKeyboardDeleteCoords,
+  isServeSimAscii,
+  startBridgeServer
+} from './bridge-server'
 import { H264AnnexBParser, H264PacketDecoder, avcCodecFromSps, encodeH264Packet } from './h264'
 import { AdaptiveStreamController } from './jpeg-scaler'
 import { RemoteManager } from './manager'
+import { renderPreviewHtml } from './preview-page'
 import { PreviewStreamPump, type PreviewFrameChunk } from './preview-pump'
 import { SshClient } from './ssh-client'
 import {
@@ -1163,5 +1170,137 @@ while true; do sleep 0.1; done
     if (prevWorkDir === undefined) delete process.env.ANGEL_MOBILEBRIDGE_WORKDIR
     else process.env.ANGEL_MOBILEBRIDGE_WORKDIR = prevWorkDir
     await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('live keyboard helpers: Android shell escaping, serve-sim ASCII check, and safe iOS soft Delete detection', () => {
+  assert.deepEqual(buildAndroidTextShellCommands('hello world'), [
+    "input text 'hello'",
+    'input keyevent 62',
+    "input text 'world'"
+  ])
+  assert.deepEqual(buildAndroidTextShellCommands("it's\t100\nok"), [
+    "input text 'it'\\''s'",
+    'input keyevent 61',
+    "input text '100'",
+    'input keyevent 66',
+    "input text 'ok'"
+  ])
+  assert.deepEqual(buildAndroidTextShellCommands('$(rm -rf /);echo'), ["input text '$(rm'", 'input keyevent 62', "input text '-rf'", 'input keyevent 62', "input text '/);echo'"])
+  assert.equal(buildAndroidTextShellCommands(''), null)
+  assert.equal(buildAndroidTextShellCommands('50% off'), null)
+  assert.equal(buildAndroidTextShellCommands('你好'), null)
+  assert.equal(buildAndroidTextShellCommands('a\bb'), null)
+  assert.equal(buildAndroidTextShellCommands('a'.repeat(257)), null)
+
+  assert.equal(isServeSimAscii('Hello, world!\n\t'), true)
+  assert.equal(isServeSimAscii('你好'), false)
+  assert.equal(isServeSimAscii('abc\b'), false)
+  assert.equal(isServeSimAscii(''), false)
+
+  // Real iOS soft keyboard in bottom half (Delete + space/return siblings) -> returns center coords.
+  const validAx = {
+    ok: true,
+    result: {
+      children: [
+        { label: 'space', frame: { x: 0.25, y: 0.88, width: 0.5, height: 0.06 } },
+        { label: 'return', frame: { x: 0.76, y: 0.88, width: 0.22, height: 0.06 } },
+        { label: 'delete', frame: { x: 0.84, y: 0.8, width: 0.14, height: 0.06 } }
+      ]
+    }
+  }
+  assert.deepEqual(findIosKeyboardDeleteCoords(validAx), { x: 0.91, y: 0.83 })
+
+  // Chinese soft keyboard works too.
+  const zhAx = {
+    result: [
+      { title: '空格', frame: { x: 0.26, y: 0.89, width: 0.48, height: 0.055 } },
+      { title: '删除', frame: { x: 0.85, y: 0.81, width: 0.13, height: 0.055 } }
+    ]
+  }
+  assert.deepEqual(findIosKeyboardDeleteCoords(zhAx), { x: 0.915, y: 0.8375 })
+
+  // In-app "Delete" button without keyboard siblings MUST be rejected so we never tap app buttons!
+  const appDeleteOnlyAx = {
+    result: [
+      { label: 'Save', frame: { x: 0.1, y: 0.82, width: 0.35, height: 0.06 } },
+      { label: 'Delete', frame: { x: 0.55, y: 0.82, width: 0.35, height: 0.06 } }
+    ]
+  }
+  assert.equal(findIosKeyboardDeleteCoords(appDeleteOnlyAx), null)
+
+  // Top-half delete button even with keyboard-like labels is rejected.
+  const topHalfAx = {
+    result: [
+      { label: 'space', frame: { x: 0.2, y: 0.2, width: 0.4, height: 0.06 } },
+      { label: 'delete', frame: { x: 0.8, y: 0.2, width: 0.15, height: 0.06 } }
+    ]
+  }
+  assert.equal(findIosKeyboardDeleteCoords(topHalfAx), null)
+})
+
+test('Bridge preview /input handles live key actions across Android, iOS, and tvOS', async () => {
+  const prevDisable = process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI
+  process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI = '1'
+  const token = 'key-input-test-tok'
+  const server = await startBridgeServer({ bind: '127.0.0.1', port: 0, token })
+  const client = new BridgeClient(server.address, token)
+  const postInput = async (previewUrl: string, body: Record<string, unknown>) =>
+    rawHttp(server.port, {
+      method: 'POST',
+      path: `${new URL(previewUrl).pathname}/input`,
+      headers: { host: `127.0.0.1:${server.port}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body)
+    })
+  try {
+    const androidPrep = await client.preparePreview({
+      udid: 'emulator-5554',
+      workspaceId: 'ws-a',
+      name: 'Pixel 9',
+      platform: 'android'
+    })
+    assert.equal((await postInput(androidPrep.previewUrl, { action: 'key', key: 'Backspace', count: 3 })).status, 200)
+    assert.equal((await postInput(androidPrep.previewUrl, { action: 'key', key: 'Enter' })).status, 200)
+    assert.equal((await postInput(androidPrep.previewUrl, { action: 'key', key: 'ArrowLeft' })).status, 200)
+    assert.equal((await postInput(androidPrep.previewUrl, { action: 'key', key: 'BadKey' })).status, 400)
+
+    const iosPrep = await client.preparePreview({
+      udid: 'SIM-IOS-1',
+      workspaceId: 'ws-i',
+      name: 'iPhone 18 Pro',
+      platform: 'ios',
+      osFamily: 'ios'
+    })
+    assert.equal((await postInput(iosPrep.previewUrl, { action: 'key', key: 'Enter' })).status, 200)
+    assert.equal((await postInput(iosPrep.previewUrl, { action: 'key', key: 'Tab' })).status, 200)
+    assert.equal((await postInput(iosPrep.previewUrl, { action: 'key', key: 'Space' })).status, 200)
+    const iosBksp = await postInput(iosPrep.previewUrl, { action: 'key', key: 'Backspace' })
+    assert.equal(iosBksp.status, 422)
+    assert.equal(JSON.parse(iosBksp.body).code, 'ios_key_unsupported')
+
+    const tvPrep = await client.preparePreview({
+      udid: 'SIM-TV-1',
+      workspaceId: 'ws-t',
+      name: 'Apple TV 4K',
+      platform: 'ios',
+      osFamily: 'tvos'
+    })
+    assert.equal((await postInput(tvPrep.previewUrl, { action: 'key', key: 'ArrowUp' })).status, 200)
+    assert.equal((await postInput(tvPrep.previewUrl, { action: 'key', key: 'Escape' })).status, 200)
+
+    const pageHtml = renderPreviewHtml({
+      ticket: 'tok-123',
+      name: 'Pixel 9',
+      host: 'localhost',
+      platform: 'android',
+      hasMjpeg: true
+    })
+    const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(pageHtml)
+    assert.ok(scriptMatch?.[1], 'preview page should contain inline script')
+    new vm.Script(scriptMatch[1], { filename: 'preview-page.inline.js' })
+  } finally {
+    await server.close()
+    if (prevDisable === undefined) delete process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI
+    else process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI = prevDisable
   }
 })

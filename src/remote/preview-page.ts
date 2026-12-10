@@ -165,7 +165,7 @@ export function renderPreviewHtml(opts: PreviewPageOptions): string {
     display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 1px var(--dh-screen-outline);
   }
   .frame.duo-closed .screen-clip { border-radius: 3px 18px 18px 3px; }
-  #screen { display: block; cursor: ${isTv ? 'default' : 'pointer'}; touch-action: none; -webkit-user-drag: none; }
+  #screen { display: block; cursor: ${isTv ? 'default' : 'pointer'}; touch-action: none; -webkit-user-drag: none; outline: none; }
   #fold-crease {
     position: absolute; pointer-events: none; opacity: 0; transition: opacity 220ms ease;
     left: 50%; top: 0; bottom: 0; width: 14px; transform: translateX(-50%);
@@ -202,15 +202,23 @@ export function renderPreviewHtml(opts: PreviewPageOptions): string {
   .kbd-pop {
     display: none; align-items: center; gap: 6px;
     position: absolute; bottom: 64px; left: 50%; transform: translateX(-50%);
-    padding: 5px 6px 5px 14px; border-radius: 999px;
+    height: 36px; padding: 0 5px 0 11px; border-radius: 999px;
     background: var(--dh-popover-bg); backdrop-filter: blur(26px) saturate(180%);
     border: 1px solid var(--dh-pill-border); box-shadow: var(--dh-pill-shadow);
-    width: min(330px, calc(100% - 28px)); z-index: 35;
+    width: min(360px, calc(100% - 28px)); z-index: 35;
   }
   .kbd-pop.show { display: flex; }
+  .kbd-live-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: var(--dh-ok); box-shadow: 0 0 6px rgba(48,209,88,0.55); transition: background-color 140ms ease, box-shadow 140ms ease; }
+  .kbd-pop.busy .kbd-live-dot { background: var(--dh-accent); box-shadow: 0 0 7px rgba(10,132,255,0.72); }
   .kbd-pop input { flex: 1; min-width: 0; border: none; background: transparent; color: var(--dh-text); font: inherit; outline: none; user-select: text; -webkit-user-select: text; }
   .kbd-pop input::placeholder { color: var(--dh-muted); }
-  .kbd-send { height: 24px; padding: 0 12px; border-radius: 999px; background: var(--dh-accent); color: #fff; font-size: 11px; font-weight: 500; }
+  .kbd-actions { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
+  .kbd-key { width: 28px; height: 26px; padding: 0; border-radius: 999px; color: var(--dh-text); opacity: 0.86; }
+  .kbd-key svg { width: 15px; height: 15px; }
+  .kbd-key:hover { background: var(--dh-pill-hover); opacity: 1; }
+  .kbd-key.muted { width: 24px; color: var(--dh-muted); opacity: 0.8; }
+  .kbd-key.muted:hover { color: var(--dh-text); opacity: 1; }
+  .kbd-sep { width: 1px; height: 14px; background: var(--dh-divider); margin: 0 1px; flex-shrink: 0; }
 
   .toast {
     position: absolute; top: 8px; left: 50%; transform: translateX(-50%) translateY(-4px);
@@ -233,7 +241,7 @@ export function renderPreviewHtml(opts: PreviewPageOptions): string {
     <div class="top-pills">
       <button id="btn-unblock" class="warn-btn" style="display:none">Unlock Touch</button>
       <div class="top-pill">
-        <button id="btn-kbd" type="button" class="top-btn" data-action="keyboard" data-tip="Type Text">
+        <button id="btn-kbd" type="button" class="top-btn" data-action="keyboard" data-tip="Live Keyboard">
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><rect x="2.25" y="4.75" width="15.5" height="10.5" rx="2.2"/><path d="M5.25 7.75h.75M8 7.75h.75M10.75 7.75h.75M13.5 7.75h.75M5.25 10.25h.75M8 10.25h.75M10.75 10.25h.75M13.5 10.25h.75M6.75 12.75h6.5"/></svg>
         </button>
         <button id="btn-appearance" type="button" class="top-btn" data-tip="Appearance">
@@ -282,15 +290,21 @@ export function renderPreviewHtml(opts: PreviewPageOptions): string {
     <div class="bezel-wrap" id="bezel-wrap">
       <div class="frame" id="frame">
         <div class="screen-clip" id="clip">
-          <img id="screen" alt="${escapeHtml(opts.name)} screen" draggable="false" />
+          <img id="screen" alt="${escapeHtml(opts.name)} screen" draggable="false" tabindex="-1" />
           <div id="fold-crease"></div>
         </div>
       </div>
     </div>
 
     <form class="kbd-pop" id="kbd-pop">
-      <input id="type-input" type="text" placeholder="Type text to device…" autocomplete="off" />
-      <button type="submit" class="kbd-send">Send</button>
+      <span class="kbd-live-dot" aria-hidden="true"></span>
+      <input id="type-input" type="text" placeholder="Live keyboard — type directly…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+      <div class="kbd-actions">
+        <button type="button" id="btn-kbd-bksp" class="kbd-key" data-tip="Backspace" aria-label="Backspace"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M7.6 5.2h8.2a1.6 1.6 0 0 1 1.6 1.6v6.4a1.6 1.6 0 0 1-1.6 1.6H7.6L3 10l4.6-4.8Z"/><path d="M10.2 8.2 13.8 11.8M13.8 8.2 10.2 11.8"/></svg></button>
+        <button type="button" id="btn-kbd-enter" class="kbd-key" data-tip="Enter" aria-label="Enter"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15.4 5.5v4.3a1.8 1.8 0 0 1-1.8 1.8H5.4"/><path d="M8.3 8.7 5.2 11.6l3.1 2.9"/></svg></button>
+        <span class="kbd-sep"></span>
+        <button type="button" id="btn-kbd-close" class="kbd-key muted" data-tip="Close Keyboard (Esc)" aria-label="Close Keyboard"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M6.2 6.2 13.8 13.8M13.8 6.2 6.2 13.8"/></svg></button>
+      </div>
     </form>
 
     <div class="hub-bar">
@@ -355,6 +369,10 @@ const toastEl = document.getElementById('toast');
 const foldCreaseEl = document.getElementById('fold-crease');
 const kbdPopEl = document.getElementById('kbd-pop');
 const typeInputEl = document.getElementById('type-input');
+const btnKbd = document.getElementById('btn-kbd');
+const btnKbdBksp = document.getElementById('btn-kbd-bksp');
+const btnKbdEnter = document.getElementById('btn-kbd-enter');
+const btnKbdClose = document.getElementById('btn-kbd-close');
 const btnAppearance = document.getElementById('btn-appearance');
 const btnMore = document.getElementById('btn-more');
 const morePop = document.getElementById('more-pop');
@@ -411,7 +429,7 @@ function startStream() {
   img.src = CFG.basePath + '/stream?t=' + Date.now();
 }
 
-async function sendInput(payload) {
+async function sendInput(payload, opts) {
   try {
     const res = await fetch(CFG.basePath + '/input', {
       method: 'POST',
@@ -424,6 +442,11 @@ async function sendInput(payload) {
         const btn = document.getElementById('btn-unblock');
         if (btn) btn.style.display = 'inline-flex';
         toast('Touch blocked by Xcode Device Hub — click Unlock Touch');
+      } else if (data.code === 'ios_key_unsupported') {
+        if (!opts || !opts.silentUnsupported) {
+          toast(data.error || 'This key is not supported by Orca iOS Simulator CLI yet');
+        }
+        return opts && opts.returnDetail ? { ok: false, code: 'ios_key_unsupported' } : false;
       } else {
         toast(data.error || ('Input failed (' + res.status + ')'));
       }
@@ -534,6 +557,9 @@ function interpolateSwipe(p1, p2, steps) {
 let drag = null;
 img.addEventListener('pointerdown', (ev) => {
   if (morePop) morePop.classList.remove('show');
+  window.focus();
+  if (kbdPopEl.classList.contains('show')) typeInputEl.focus({ preventScroll: true });
+  else if (typeof img.focus === 'function') img.focus({ preventScroll: true });
   if (ev.button !== 0 || CFG.isTv) return;
   const pt = normCoords(ev);
   if (!pt) return;
@@ -685,34 +711,138 @@ if (btnMore && morePop) {
   });
 }
 
+const SPECIAL_LIVE_KEYS = new Set(['Backspace', 'Delete', 'Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
+let keyQueue = [];
+let keyDraining = false;
+let keyComposing = false;
+let keyPulseTimer = null;
+let shownIosKeyHint = false;
+
+function openKeyboardBar() {
+  kbdPopEl.classList.add('show');
+  for (const k of document.querySelectorAll('[data-action="keyboard"]')) k.classList.add('active');
+  typeInputEl.focus();
+}
+function closeKeyboardBar() {
+  kbdPopEl.classList.remove('show');
+  for (const k of document.querySelectorAll('[data-action="keyboard"]')) k.classList.remove('active');
+  typeInputEl.value = '';
+  keyComposing = false;
+  if (document.activeElement === typeInputEl) typeInputEl.blur();
+}
+function pulseKeyboardIcon() {
+  if (!btnKbd || kbdPopEl.classList.contains('show')) return;
+  btnKbd.classList.add('active');
+  clearTimeout(keyPulseTimer);
+  keyPulseTimer = setTimeout(() => { if (!kbdPopEl.classList.contains('show')) btnKbd.classList.remove('active'); }, 450);
+}
+function enqueueKeyText(rawText) {
+  const text = String(rawText || '').replace(/\\r\\n?/g, '\\n');
+  if (!text) return;
+  const tail = keyQueue[keyQueue.length - 1];
+  if (tail && tail.kind === 'text' && tail.text.length + text.length <= 128) tail.text += text;
+  else keyQueue.push({ kind: 'text', text });
+  void drainKeyQueue();
+}
+function enqueueKeyEvent(key) {
+  if (!SPECIAL_LIVE_KEYS.has(key)) return;
+  const tail = keyQueue[keyQueue.length - 1];
+  if (tail && tail.kind === 'key' && tail.key === key && tail.count < 20) tail.count++;
+  else keyQueue.push({ kind: 'key', key, count: 1 });
+  void drainKeyQueue();
+}
+async function drainKeyQueue() {
+  if (keyDraining) return;
+  keyDraining = true;
+  kbdPopEl.classList.add('busy');
+  try {
+    while (keyQueue.length) {
+      const item = keyQueue.shift();
+      const payload = item.kind === 'text' ? { action: 'type', text: item.text } : { action: 'key', key: item.key, count: item.count };
+      const res = await sendInput(payload, { silentUnsupported: shownIosKeyHint, returnDetail: true });
+      if (res && typeof res === 'object' && res.code === 'ios_key_unsupported') {
+        shownIosKeyHint = true;
+        while (keyQueue.length && keyQueue[0].kind === 'key' && keyQueue[0].key === item.key) keyQueue.shift();
+      }
+    }
+  } finally {
+    keyDraining = false;
+    if (!keyQueue.length) kbdPopEl.classList.remove('busy');
+    else void drainKeyQueue();
+  }
+}
+
 for (const btn of document.querySelectorAll('[data-action="keyboard"]')) {
   btn.addEventListener('click', () => {
-    const show = !kbdPopEl.classList.contains('show');
-    kbdPopEl.classList.toggle('show', show);
-    btn.classList.toggle('active', show);
-    if (show) typeInputEl.focus();
+    if (kbdPopEl.classList.contains('show')) closeKeyboardBar();
+    else openKeyboardBar();
   });
 }
+for (const btn of [btnKbdBksp, btnKbdEnter]) btn.addEventListener('mousedown', (ev) => ev.preventDefault());
+btnKbdBksp.addEventListener('click', () => enqueueKeyEvent('Backspace'));
+btnKbdEnter.addEventListener('click', () => enqueueKeyEvent('Enter'));
+btnKbdClose.addEventListener('click', () => closeKeyboardBar());
 kbdPopEl.addEventListener('submit', (ev) => {
   ev.preventDefault();
+  const leftover = typeInputEl.value;
+  if (leftover) { typeInputEl.value = ''; enqueueKeyText(leftover); }
+});
+typeInputEl.addEventListener('compositionstart', () => { keyComposing = true; });
+typeInputEl.addEventListener('compositionend', (ev) => {
+  keyComposing = false;
+  const text = typeInputEl.value || (ev && ev.data) || '';
+  typeInputEl.value = '';
+  if (text) enqueueKeyText(text);
+});
+typeInputEl.addEventListener('input', () => {
+  if (keyComposing) return;
   const text = typeInputEl.value;
   if (!text) return;
   typeInputEl.value = '';
-  toast('Sent text');
-  void sendInput({ action: 'type', text });
+  enqueueKeyText(text);
+});
+typeInputEl.addEventListener('paste', (ev) => {
+  const text = ev.clipboardData ? ev.clipboardData.getData('text') : '';
+  if (!text) return;
+  ev.preventDefault();
+  enqueueKeyText(text);
 });
 typeInputEl.addEventListener('keydown', (ev) => {
-  if (ev.key === 'Escape') kbdPopEl.classList.remove('show');
+  if (ev.key === 'Escape') { ev.preventDefault(); closeKeyboardBar(); return; }
+  if (keyComposing || ev.isComposing || ev.keyCode === 229) return;
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  if (SPECIAL_LIVE_KEYS.has(ev.key) && !typeInputEl.value) { ev.preventDefault(); enqueueKeyEvent(ev.key); }
 });
-
-window.addEventListener('keydown', (ev) => {
-  if (!CFG.isTv || document.activeElement === typeInputEl) return;
-  const map = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'select', Escape: 'menu', ' ': 'play_pause' };
-  const btn = map[ev.key];
-  if (!btn) return;
+window.addEventListener('paste', (ev) => {
+  if (document.activeElement === typeInputEl || (morePop && morePop.classList.contains('show'))) return;
+  const text = ev.clipboardData ? ev.clipboardData.getData('text') : '';
+  if (!text) return;
   ev.preventDefault();
-  toast(btn);
-  void sendInput({ action: 'button', name: btn });
+  pulseKeyboardIcon();
+  enqueueKeyText(text);
+});
+window.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') {
+    if (morePop && morePop.classList.contains('show')) { morePop.classList.remove('show'); if (btnMore) btnMore.classList.remove('active'); return; }
+    if (kbdPopEl.classList.contains('show')) { closeKeyboardBar(); return; }
+  }
+  if (document.activeElement === typeInputEl) return;
+  if (CFG.isTv) {
+    const map = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'select', Escape: 'menu', ' ': 'play_pause' };
+    const btn = map[ev.key];
+    if (!btn) return;
+    ev.preventDefault();
+    toast(btn);
+    void sendInput({ action: 'button', name: btn });
+    return;
+  }
+  if (morePop && morePop.classList.contains('show')) return;
+  const activeTag = document.activeElement && document.activeElement.tagName;
+  if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT' || activeTag === 'BUTTON' || activeTag === 'A') return;
+  if (ev.isComposing || ev.key === 'Process' || ev.keyCode === 229) { openKeyboardBar(); return; }
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  if (SPECIAL_LIVE_KEYS.has(ev.key)) { ev.preventDefault(); pulseKeyboardIcon(); enqueueKeyEvent(ev.key); return; }
+  if (ev.key.length === 1) { ev.preventDefault(); pulseKeyboardIcon(); enqueueKeyText(ev.key); }
 });
 
 document.getElementById('btn-reload').addEventListener('click', () => { toast('Reconnecting…'); startStream(); });
