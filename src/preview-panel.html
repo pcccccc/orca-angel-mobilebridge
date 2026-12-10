@@ -654,11 +654,18 @@
     background: var(--dh-tip-bg);
     backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
     border: 1px solid rgba(255, 255, 255, 0.14);
-    color: #f2f2f7; padding: 4px 12px; border-radius: 999px; font-size: 11px; font-weight: 500;
+    color: #f2f2f7; padding: 5px 12px; border-radius: 12px; font-size: 11px; font-weight: 500;
+    line-height: 1.38; text-align: center;
     pointer-events: none; opacity: 0;
     transition-property: opacity, transform; transition-duration: 160ms; transition-timing-function: ease-out;
-    max-width: 90%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    max-width: min(340px, calc(100% - 24px)); white-space: normal; word-break: break-word;
     z-index: 45;
+  }
+  .toast.warn {
+    background: rgba(48, 34, 14, 0.95);
+    border-color: rgba(255, 159, 10, 0.52);
+    color: #ffd58a;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
@@ -1175,7 +1182,12 @@ function applyStaticI18n() {
   const connSpan = connectingEl.querySelector('span:last-child');
   if (connSpan) connSpan.textContent = t('preview.connectingDisplay', null, 'Connecting to display…');
   typeInputEl.setAttribute('placeholder', t('preview.livePlaceholder', null, 'Live keyboard — type directly…'));
-  setTip(btnKbdBksp, t('preview.backspace', null, 'Backspace'));
+  setTip(
+    btnKbdBksp,
+    current && current.platform !== 'android'
+      ? t('preview.backspaceIosTip', null, 'Backspace (iOS requires on-screen keyboard)')
+      : t('preview.backspace', null, 'Backspace')
+  );
   setTip(btnKbdEnter, t('preview.enter', null, 'Enter'));
   setTip(btnKbdClose, t('preview.closeKeyboard', null, 'Close Keyboard (Esc)'));
 
@@ -1272,11 +1284,14 @@ let toastTimer = null;
 let fpsIdleTimer = null;
 const frameTimes = [];
 
-function toast(msg) {
+function toast(msg, opts) {
+  const warn = Boolean(opts && opts.warn);
+  const duration = (opts && opts.durationMs) || (warn ? 3400 : 2000);
   toastEl.textContent = msg;
+  toastEl.classList.toggle('warn', warn);
   toastEl.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2000);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), duration);
 }
 
 function updateFpsLabel(mode) {
@@ -1599,6 +1614,12 @@ function applyState(s) {
   deckIosEl.classList.toggle('visible', !isAndroid && !isTv);
   deckTvEl.classList.toggle('visible', isTv);
   deckAndroidEl.classList.toggle('visible', isAndroid);
+  setTip(
+    btnKbdBksp,
+    !isAndroid
+      ? t('preview.backspaceIosTip', null, 'Backspace (iOS requires on-screen keyboard)')
+      : t('preview.backspace', null, 'Backspace')
+  );
 
   // iPhone Duo: Right pill expands from solo Rotate circle into [Rotate | Closed · Book · Open]
   iosRightPill.classList.toggle('solo', !isDuo);
@@ -2255,7 +2276,8 @@ async function sendInput(payload, retried, opts) {
           toast(
             payload && payload.key === 'Backspace'
               ? t('preview.iosBackspaceHint', null, 'iOS Simulator CLI cannot send hardware Backspace while the on-screen keyboard is hidden')
-              : t('preview.iosKeyHint', null, 'This key is not supported by Orca iOS Simulator CLI yet')
+              : t('preview.iosKeyHint', { key: displayKeyName(payload && payload.key) }, displayKeyName(payload && payload.key) + ' is not supported by Orca iOS Simulator CLI yet'),
+            { warn: true }
           );
         }
         return opts && opts.returnDetail ? { ok: false, code: 'ios_key_unsupported' } : false;
@@ -2452,6 +2474,7 @@ function bindInteractiveSurface(el, surfaceKind) {
     if (dist < 8) {
       const p = pt || { x: state.points[0].x, y: state.points[0].y, px: state.lastPx, py: state.lastPy, clip: state.clip };
       showRipple(p.px, p.py, p.clip);
+      iosBkspUnsupportedUntil = 0;
       void sendInput({ action: 'tap', x: p.x, y: p.y });
     } else {
       const endPt = pt ? { x: pt.x, y: pt.y } : state.points[state.points.length - 1];
@@ -2923,20 +2946,114 @@ document.addEventListener('click', (ev) => {
 });
 
 const SPECIAL_LIVE_KEYS = new Set([
-  'Backspace', 'Delete', 'Enter', 'Tab',
+  'Backspace', 'Delete', 'Enter', 'Tab', 'Escape',
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
   'Home', 'End'
 ]);
+const IOS_UNSUPPORTED_KEYS = new Set([
+  'Delete', 'Escape',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'Home', 'End'
+]);
+const ALWAYS_UNSUPPORTED_KEYS = new Set([
+  'PageUp', 'PageDown', 'Insert',
+  'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12'
+]);
+const UNSUPPORTED_EDIT_SHORTCUT_KEYS = new Set([
+  'a', 'c', 'x', 'z', 'backspace', 'delete', 'enter',
+  'arrowleft', 'arrowright', 'arrowup', 'arrowdown'
+]);
+const IS_MAC_HOST = /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent || '');
+
 let keyQueue = [];
 let keyDraining = false;
 let keyComposing = false;
 let keyPulseTimer = null;
-let shownIosKeyHint = false;
+let lastKeyWarnAt = 0;
+let iosBkspUnsupportedUntil = 0;
 
 function clearKeyQueue() {
   keyQueue = [];
-  shownIosKeyHint = false;
+  iosBkspUnsupportedUntil = 0;
   kbdPopEl.classList.remove('busy');
+}
+
+function displayKeyName(key) {
+  const map = {
+    Backspace: '⌫ Backspace',
+    Delete: 'Delete',
+    Enter: '↵ Enter',
+    Tab: 'Tab',
+    Escape: 'Esc',
+    ArrowUp: '↑',
+    ArrowDown: '↓',
+    ArrowLeft: '←',
+    ArrowRight: '→',
+    Home: 'Home',
+    End: 'End',
+    PageUp: 'PageUp',
+    PageDown: 'PageDown'
+  };
+  return map[key] || String(key || '');
+}
+
+function formatShortcutLabel(ev) {
+  const parts = [];
+  if (IS_MAC_HOST) {
+    if (ev.ctrlKey) parts.push('⌃');
+    if (ev.altKey) parts.push('⌥');
+    if (ev.shiftKey) parts.push('⇧');
+    if (ev.metaKey) parts.push('⌘');
+  } else {
+    if (ev.ctrlKey) parts.push('Ctrl+');
+    if (ev.altKey) parts.push('Alt+');
+    if (ev.shiftKey) parts.push('Shift+');
+    if (ev.metaKey) parts.push('Meta+');
+  }
+  const keyMap = {
+    Backspace: '⌫',
+    Delete: '⌦',
+    Enter: '↵',
+    ArrowLeft: '←',
+    ArrowRight: '→',
+    ArrowUp: '↑',
+    ArrowDown: '↓'
+  };
+  const label = keyMap[ev.key] || (ev.key.length === 1 ? ev.key.toUpperCase() : ev.key);
+  return parts.join('') + label;
+}
+
+function warnUnsupportedInput(msg, isRepeat) {
+  const now = Date.now();
+  if (isRepeat && now - lastKeyWarnAt < 1200) return;
+  lastKeyWarnAt = now;
+  toast(msg, { warn: true });
+}
+
+function isUnsupportedEditShortcut(ev) {
+  const low = String(ev.key || '').toLowerCase();
+  if (ev.metaKey || ev.ctrlKey) {
+    if (ev.altKey) return false;
+    if (low === 'v') return false; // Paste is supported.
+    if (low === '=' || low === '+' || low === '-' || low === '_' || low === '0' || low === '1') return false; // Zoom shortcuts.
+    if (low === 'y' && ev.ctrlKey && !ev.metaKey) return true; // Windows/Linux Redo.
+    return UNSUPPORTED_EDIT_SHORTCUT_KEYS.has(low);
+  }
+  if (ev.altKey && !ev.metaKey && !ev.ctrlKey) {
+    return low === 'backspace' || low === 'delete' || low === 'arrowleft' || low === 'arrowright' || low === 'arrowup' || low === 'arrowdown';
+  }
+  return false;
+}
+
+function warnIfUnsupportedShortcut(ev) {
+  if (!isUnsupportedEditShortcut(ev)) return false;
+  ev.preventDefault();
+  const label = formatShortcutLabel(ev);
+  warnUnsupportedInput(
+    t('preview.shortcutUnsupported', { key: label }, 'Shortcut ' + label + ' cannot be sent to the device yet'),
+    Boolean(ev.repeat)
+  );
+  return true;
 }
 
 function openKeyboardBar() {
@@ -2975,13 +3092,40 @@ function enqueueKeyText(rawText) {
   void drainKeyQueue();
 }
 
-function enqueueKeyEvent(key) {
-  if (!current || !current.active || !SPECIAL_LIVE_KEYS.has(key)) return;
+function enqueueKeyEvent(key, opts) {
+  if (!current || !current.active) return;
+  const isRepeat = Boolean(opts && opts.repeat);
+  if (ALWAYS_UNSUPPORTED_KEYS.has(key)) {
+    const label = displayKeyName(key);
+    warnUnsupportedInput(
+      t('preview.keyUnsupported', { key: label }, label + ' cannot be sent to the device yet'),
+      isRepeat
+    );
+    return;
+  }
+  if (!SPECIAL_LIVE_KEYS.has(key)) return;
+  const isIosNonTv = current.platform !== 'android' && current.osFamily !== 'tvos';
+  if (isIosNonTv && IOS_UNSUPPORTED_KEYS.has(key)) {
+    const label = displayKeyName(key);
+    warnUnsupportedInput(
+      t('preview.iosKeyHint', { key: label }, label + ' is not supported by Orca iOS Simulator CLI yet'),
+      isRepeat
+    );
+    return;
+  }
+  if (isIosNonTv && key === 'Backspace' && Date.now() < iosBkspUnsupportedUntil) {
+    warnUnsupportedInput(
+      t('preview.iosBackspaceHint', null, 'iOS Simulator CLI cannot send hardware Backspace while the on-screen keyboard is hidden'),
+      isRepeat
+    );
+    return;
+  }
   const tail = keyQueue[keyQueue.length - 1];
   if (tail && tail.kind === 'key' && tail.key === key && tail.count < 20) {
     tail.count++;
+    tail.repeat = tail.repeat && isRepeat;
   } else {
-    keyQueue.push({ kind: 'key', key, count: 1 });
+    keyQueue.push({ kind: 'key', key, count: 1, repeat: isRepeat });
   }
   void drainKeyQueue();
 }
@@ -2997,10 +3141,18 @@ async function drainKeyQueue() {
       const payload = item.kind === 'text'
         ? { action: 'type', text: item.text }
         : { action: 'key', key: item.key, count: item.count };
-      const res = await sendInput(payload, false, { silentUnsupported: shownIosKeyHint, returnDetail: true });
+      const res = await sendInput(payload, false, { silentUnsupported: true, returnDetail: true });
       if (deviceKey !== genKey) break;
       if (res && typeof res === 'object' && res.code === 'ios_key_unsupported') {
-        shownIosKeyHint = true;
+        if (item.key === 'Backspace') {
+          iosBkspUnsupportedUntil = Date.now() + 6000;
+        }
+        warnUnsupportedInput(
+          item.key === 'Backspace'
+            ? t('preview.iosBackspaceHint', null, 'iOS Simulator CLI cannot send hardware Backspace while the on-screen keyboard is hidden')
+            : t('preview.iosKeyHint', { key: displayKeyName(item.key) }, displayKeyName(item.key) + ' is not supported by Orca iOS Simulator CLI yet'),
+          Boolean(item.repeat)
+        );
         // Drop queued repeats of the same unsupported key to avoid repeated round-trips.
         while (keyQueue.length && keyQueue[0].kind === 'key' && keyQueue[0].key === item.key) {
           keyQueue.shift();
@@ -3025,8 +3177,8 @@ for (const btn of document.querySelectorAll('[data-action="keyboard"]')) {
 for (const btn of [btnKbdBksp, btnKbdEnter]) {
   btn.addEventListener('mousedown', (ev) => ev.preventDefault());
 }
-btnKbdBksp.addEventListener('click', () => enqueueKeyEvent('Backspace'));
-btnKbdEnter.addEventListener('click', () => enqueueKeyEvent('Enter'));
+btnKbdBksp.addEventListener('click', () => enqueueKeyEvent('Backspace', { repeat: false }));
+btnKbdEnter.addEventListener('click', () => enqueueKeyEvent('Enter', { repeat: false }));
 btnKbdClose.addEventListener('click', () => closeKeyboardBar());
 
 kbdPopEl.addEventListener('submit', (ev) => {
@@ -3047,8 +3199,11 @@ typeInputEl.addEventListener('compositionend', (ev) => {
   typeInputEl.value = '';
   if (text) enqueueKeyText(text);
 });
-typeInputEl.addEventListener('input', () => {
-  if (keyComposing) return;
+typeInputEl.addEventListener('blur', () => {
+  keyComposing = false;
+});
+typeInputEl.addEventListener('input', (ev) => {
+  if (keyComposing || (ev && ev.isComposing)) return;
   const text = typeInputEl.value;
   if (!text) return;
   typeInputEl.value = '';
@@ -3067,10 +3222,11 @@ typeInputEl.addEventListener('keydown', (ev) => {
     return;
   }
   if (keyComposing || ev.isComposing || ev.keyCode === 229) return;
+  if (!typeInputEl.value && warnIfUnsupportedShortcut(ev)) return;
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-  if (SPECIAL_LIVE_KEYS.has(ev.key) && !typeInputEl.value) {
+  if ((SPECIAL_LIVE_KEYS.has(ev.key) || ALWAYS_UNSUPPORTED_KEYS.has(ev.key)) && !typeInputEl.value) {
     ev.preventDefault();
-    enqueueKeyEvent(ev.key);
+    enqueueKeyEvent(ev.key, { repeat: Boolean(ev.repeat) });
   }
 });
 
@@ -3111,6 +3267,7 @@ window.addEventListener('keydown', (ev) => {
   }
   if (!current || !current.active) return;
   if (current.osFamily === 'tvos') {
+    if (warnIfUnsupportedShortcut(ev)) return;
     const map = {
       ArrowUp: 'up',
       ArrowDown: 'down',
@@ -3121,10 +3278,16 @@ window.addEventListener('keydown', (ev) => {
       ' ': 'play_pause'
     };
     const btn = map[ev.key];
-    if (!btn) return;
-    ev.preventDefault();
-    toast(buttonLabel(btn));
-    void sendInput({ action: 'button', name: btn });
+    if (btn) {
+      ev.preventDefault();
+      toast(buttonLabel(btn));
+      void sendInput({ action: 'button', name: btn });
+      return;
+    }
+    if (ev.key === 'Backspace' || ev.key === 'Delete') {
+      ev.preventDefault();
+      enqueueKeyEvent(ev.key, { repeat: Boolean(ev.repeat) });
+    }
     return;
   }
   if (devicePopEl.classList.contains('show') || morePopEl.classList.contains('show')) return;
@@ -3134,11 +3297,12 @@ window.addEventListener('keydown', (ev) => {
     openKeyboardBar();
     return;
   }
+  if (warnIfUnsupportedShortcut(ev)) return;
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-  if (SPECIAL_LIVE_KEYS.has(ev.key)) {
+  if (SPECIAL_LIVE_KEYS.has(ev.key) || ALWAYS_UNSUPPORTED_KEYS.has(ev.key)) {
     ev.preventDefault();
     pulseKeyboardIcon();
-    enqueueKeyEvent(ev.key);
+    enqueueKeyEvent(ev.key, { repeat: Boolean(ev.repeat) });
     return;
   }
   if (ev.key.length === 1) {

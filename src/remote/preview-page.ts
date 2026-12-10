@@ -223,9 +223,11 @@ export function renderPreviewHtml(opts: PreviewPageOptions): string {
   .toast {
     position: absolute; top: 8px; left: 50%; transform: translateX(-50%) translateY(-4px);
     background: var(--dh-tip-bg); backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,0.14);
-    color: var(--dh-text); padding: 4px 12px; border-radius: 999px; font-size: 11px; font-weight: 500;
+    color: var(--dh-text); padding: 5px 12px; border-radius: 12px; font-size: 11px; font-weight: 500;
+    line-height: 1.38; text-align: center; max-width: min(340px, calc(100% - 24px)); white-space: normal; word-break: break-word;
     pointer-events: none; opacity: 0; transition-property: opacity, transform; transition-duration: 160ms; z-index: 45;
   }
+  .toast.warn { background: rgba(48, 34, 14, 0.95); border-color: rgba(255, 159, 10, 0.52); color: #ffd58a; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.36); }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 </style>
 </head>
@@ -300,7 +302,7 @@ export function renderPreviewHtml(opts: PreviewPageOptions): string {
       <span class="kbd-live-dot" aria-hidden="true"></span>
       <input id="type-input" type="text" placeholder="Live keyboard — type directly…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
       <div class="kbd-actions">
-        <button type="button" id="btn-kbd-bksp" class="kbd-key" data-tip="Backspace" aria-label="Backspace"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M7.6 5.2h8.2a1.6 1.6 0 0 1 1.6 1.6v6.4a1.6 1.6 0 0 1-1.6 1.6H7.6L3 10l4.6-4.8Z"/><path d="M10.2 8.2 13.8 11.8M13.8 8.2 10.2 11.8"/></svg></button>
+        <button type="button" id="btn-kbd-bksp" class="kbd-key" data-tip="${isAndroid ? 'Backspace' : 'Backspace (iOS requires on-screen keyboard)'}" aria-label="Backspace"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M7.6 5.2h8.2a1.6 1.6 0 0 1 1.6 1.6v6.4a1.6 1.6 0 0 1-1.6 1.6H7.6L3 10l4.6-4.8Z"/><path d="M10.2 8.2 13.8 11.8M13.8 8.2 10.2 11.8"/></svg></button>
         <button type="button" id="btn-kbd-enter" class="kbd-key" data-tip="Enter" aria-label="Enter"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15.4 5.5v4.3a1.8 1.8 0 0 1-1.8 1.8H5.4"/><path d="M8.3 8.7 5.2 11.6l3.1 2.9"/></svg></button>
         <span class="kbd-sep"></span>
         <button type="button" id="btn-kbd-close" class="kbd-key muted" data-tip="Close Keyboard (Esc)" aria-label="Close Keyboard"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M6.2 6.2 13.8 13.8M13.8 6.2 6.2 13.8"/></svg></button>
@@ -389,11 +391,14 @@ let hingeAngle = 180;
 let foldPendingUntil = 0;
 let toastTimer = null;
 
-function toast(msg) {
+function toast(msg, opts) {
+  const warn = Boolean(opts && opts.warn);
+  const duration = (opts && opts.durationMs) || (warn ? 3400 : 1900);
   toastEl.textContent = msg;
+  toastEl.classList.toggle('warn', warn);
   toastEl.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1900);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), duration);
 }
 
 function stopPoll() {
@@ -586,6 +591,7 @@ function finishDrag(ev) {
   if (dist < 8) {
     const p = pt || { x: state.points[0].x, y: state.points[0].y, px: state.lastPx, py: state.lastPy };
     showRipple(p.px, p.py);
+    iosBkspUnsupportedUntil = 0;
     void sendInput({ action: 'tap', x: p.x, y: p.y });
   } else {
     const endPt = pt ? { x: pt.x, y: pt.y } : state.points[state.points.length - 1];
@@ -711,13 +717,60 @@ if (btnMore && morePop) {
   });
 }
 
-const SPECIAL_LIVE_KEYS = new Set(['Backspace', 'Delete', 'Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
+const SPECIAL_LIVE_KEYS = new Set(['Backspace', 'Delete', 'Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
+const IOS_UNSUPPORTED_KEYS = new Set(['Delete', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
+const ALWAYS_UNSUPPORTED_KEYS = new Set(['PageUp', 'PageDown', 'Insert', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12']);
+const UNSUPPORTED_EDIT_SHORTCUT_KEYS = new Set(['a', 'c', 'x', 'z', 'backspace', 'delete', 'enter', 'arrowleft', 'arrowright', 'arrowup', 'arrowdown']);
+const IS_MAC_HOST = /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent || '');
 let keyQueue = [];
 let keyDraining = false;
 let keyComposing = false;
 let keyPulseTimer = null;
-let shownIosKeyHint = false;
+let lastKeyWarnAt = 0;
+let iosBkspUnsupportedUntil = 0;
 
+function displayKeyName(key) {
+  const map = { Backspace: '⌫ Backspace', Delete: 'Delete', Enter: '↵ Enter', Tab: 'Tab', Escape: 'Esc', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown' };
+  return map[key] || String(key || '');
+}
+function formatShortcutLabel(ev) {
+  const parts = [];
+  if (IS_MAC_HOST) {
+    if (ev.ctrlKey) parts.push('⌃');
+    if (ev.altKey) parts.push('⌥');
+    if (ev.shiftKey) parts.push('⇧');
+    if (ev.metaKey) parts.push('⌘');
+  } else {
+    if (ev.ctrlKey) parts.push('Ctrl+');
+    if (ev.altKey) parts.push('Alt+');
+    if (ev.shiftKey) parts.push('Shift+');
+    if (ev.metaKey) parts.push('Meta+');
+  }
+  const km = { Backspace: '⌫', Delete: '⌦', Enter: '↵', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓' };
+  const label = km[ev.key] || (ev.key.length === 1 ? ev.key.toUpperCase() : ev.key);
+  return parts.join('') + label;
+}
+function warnUnsupportedInput(msg, isRepeat) {
+  const now = Date.now();
+  if (isRepeat && now - lastKeyWarnAt < 1200) return;
+  lastKeyWarnAt = now;
+  toast(msg, { warn: true });
+}
+function warnIfUnsupportedShortcut(ev) {
+  const low = String(ev.key || '').toLowerCase();
+  let blocked = false;
+  if (ev.metaKey || ev.ctrlKey) {
+    if (!ev.altKey && low !== 'v' && low !== '=' && low !== '+' && low !== '-' && low !== '_' && low !== '0' && low !== '1') {
+      blocked = (low === 'y' && ev.ctrlKey && !ev.metaKey) || UNSUPPORTED_EDIT_SHORTCUT_KEYS.has(low);
+    }
+  } else if (ev.altKey) {
+    blocked = low === 'backspace' || low === 'delete' || low === 'arrowleft' || low === 'arrowright' || low === 'arrowup' || low === 'arrowdown';
+  }
+  if (!blocked) return false;
+  ev.preventDefault();
+  warnUnsupportedInput('Shortcut ' + formatShortcutLabel(ev) + ' cannot be sent to the device yet', Boolean(ev.repeat));
+  return true;
+}
 function openKeyboardBar() {
   kbdPopEl.classList.add('show');
   for (const k of document.querySelectorAll('[data-action="keyboard"]')) k.classList.add('active');
@@ -744,11 +797,29 @@ function enqueueKeyText(rawText) {
   else keyQueue.push({ kind: 'text', text });
   void drainKeyQueue();
 }
-function enqueueKeyEvent(key) {
+function enqueueKeyEvent(key, opts) {
+  const isRepeat = Boolean(opts && opts.repeat);
+  if (ALWAYS_UNSUPPORTED_KEYS.has(key)) {
+    warnUnsupportedInput(displayKeyName(key) + ' cannot be sent to the device yet', isRepeat);
+    return;
+  }
   if (!SPECIAL_LIVE_KEYS.has(key)) return;
+  const isIosNonTv = !CFG.isAndroid && !CFG.isTv;
+  if (isIosNonTv && IOS_UNSUPPORTED_KEYS.has(key)) {
+    warnUnsupportedInput(displayKeyName(key) + ' is not supported by Orca iOS Simulator CLI yet', isRepeat);
+    return;
+  }
+  if (isIosNonTv && key === 'Backspace' && Date.now() < iosBkspUnsupportedUntil) {
+    warnUnsupportedInput('iOS Simulator CLI cannot send hardware Backspace while the on-screen keyboard is hidden', isRepeat);
+    return;
+  }
   const tail = keyQueue[keyQueue.length - 1];
-  if (tail && tail.kind === 'key' && tail.key === key && tail.count < 20) tail.count++;
-  else keyQueue.push({ kind: 'key', key, count: 1 });
+  if (tail && tail.kind === 'key' && tail.key === key && tail.count < 20) {
+    tail.count++;
+    tail.repeat = tail.repeat && isRepeat;
+  } else {
+    keyQueue.push({ kind: 'key', key, count: 1, repeat: isRepeat });
+  }
   void drainKeyQueue();
 }
 async function drainKeyQueue() {
@@ -759,9 +830,15 @@ async function drainKeyQueue() {
     while (keyQueue.length) {
       const item = keyQueue.shift();
       const payload = item.kind === 'text' ? { action: 'type', text: item.text } : { action: 'key', key: item.key, count: item.count };
-      const res = await sendInput(payload, { silentUnsupported: shownIosKeyHint, returnDetail: true });
+      const res = await sendInput(payload, { silentUnsupported: true, returnDetail: true });
       if (res && typeof res === 'object' && res.code === 'ios_key_unsupported') {
-        shownIosKeyHint = true;
+        if (item.key === 'Backspace') iosBkspUnsupportedUntil = Date.now() + 6000;
+        warnUnsupportedInput(
+          item.key === 'Backspace'
+            ? 'iOS Simulator CLI cannot send hardware Backspace while the on-screen keyboard is hidden'
+            : displayKeyName(item.key) + ' is not supported by Orca iOS Simulator CLI yet',
+          Boolean(item.repeat)
+        );
         while (keyQueue.length && keyQueue[0].kind === 'key' && keyQueue[0].key === item.key) keyQueue.shift();
       }
     }
@@ -779,8 +856,8 @@ for (const btn of document.querySelectorAll('[data-action="keyboard"]')) {
   });
 }
 for (const btn of [btnKbdBksp, btnKbdEnter]) btn.addEventListener('mousedown', (ev) => ev.preventDefault());
-btnKbdBksp.addEventListener('click', () => enqueueKeyEvent('Backspace'));
-btnKbdEnter.addEventListener('click', () => enqueueKeyEvent('Enter'));
+btnKbdBksp.addEventListener('click', () => enqueueKeyEvent('Backspace', { repeat: false }));
+btnKbdEnter.addEventListener('click', () => enqueueKeyEvent('Enter', { repeat: false }));
 btnKbdClose.addEventListener('click', () => closeKeyboardBar());
 kbdPopEl.addEventListener('submit', (ev) => {
   ev.preventDefault();
@@ -794,8 +871,9 @@ typeInputEl.addEventListener('compositionend', (ev) => {
   typeInputEl.value = '';
   if (text) enqueueKeyText(text);
 });
-typeInputEl.addEventListener('input', () => {
-  if (keyComposing) return;
+typeInputEl.addEventListener('blur', () => { keyComposing = false; });
+typeInputEl.addEventListener('input', (ev) => {
+  if (keyComposing || (ev && ev.isComposing)) return;
   const text = typeInputEl.value;
   if (!text) return;
   typeInputEl.value = '';
@@ -810,8 +888,12 @@ typeInputEl.addEventListener('paste', (ev) => {
 typeInputEl.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape') { ev.preventDefault(); closeKeyboardBar(); return; }
   if (keyComposing || ev.isComposing || ev.keyCode === 229) return;
+  if (!typeInputEl.value && warnIfUnsupportedShortcut(ev)) return;
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-  if (SPECIAL_LIVE_KEYS.has(ev.key) && !typeInputEl.value) { ev.preventDefault(); enqueueKeyEvent(ev.key); }
+  if ((SPECIAL_LIVE_KEYS.has(ev.key) || ALWAYS_UNSUPPORTED_KEYS.has(ev.key)) && !typeInputEl.value) {
+    ev.preventDefault();
+    enqueueKeyEvent(ev.key, { repeat: Boolean(ev.repeat) });
+  }
 });
 window.addEventListener('paste', (ev) => {
   if (document.activeElement === typeInputEl || (morePop && morePop.classList.contains('show'))) return;
@@ -828,20 +910,25 @@ window.addEventListener('keydown', (ev) => {
   }
   if (document.activeElement === typeInputEl) return;
   if (CFG.isTv) {
+    if (warnIfUnsupportedShortcut(ev)) return;
     const map = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'select', Escape: 'menu', ' ': 'play_pause' };
     const btn = map[ev.key];
-    if (!btn) return;
-    ev.preventDefault();
-    toast(btn);
-    void sendInput({ action: 'button', name: btn });
+    if (btn) {
+      ev.preventDefault();
+      toast(btn);
+      void sendInput({ action: 'button', name: btn });
+      return;
+    }
+    if (ev.key === 'Backspace' || ev.key === 'Delete') { ev.preventDefault(); enqueueKeyEvent(ev.key, { repeat: Boolean(ev.repeat) }); }
     return;
   }
   if (morePop && morePop.classList.contains('show')) return;
   const activeTag = document.activeElement && document.activeElement.tagName;
   if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT' || activeTag === 'BUTTON' || activeTag === 'A') return;
   if (ev.isComposing || ev.key === 'Process' || ev.keyCode === 229) { openKeyboardBar(); return; }
+  if (warnIfUnsupportedShortcut(ev)) return;
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-  if (SPECIAL_LIVE_KEYS.has(ev.key)) { ev.preventDefault(); pulseKeyboardIcon(); enqueueKeyEvent(ev.key); return; }
+  if (SPECIAL_LIVE_KEYS.has(ev.key) || ALWAYS_UNSUPPORTED_KEYS.has(ev.key)) { ev.preventDefault(); pulseKeyboardIcon(); enqueueKeyEvent(ev.key, { repeat: Boolean(ev.repeat) }); return; }
   if (ev.key.length === 1) { ev.preventDefault(); pulseKeyboardIcon(); enqueueKeyText(ev.key); }
 });
 

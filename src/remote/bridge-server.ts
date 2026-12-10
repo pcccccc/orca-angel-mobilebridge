@@ -806,7 +806,7 @@ async function dispatchPreviewInput(session: PreviewSession, body: Record<string
       const ok = await typeViaServeSimFile(orcaBin, scope, text)
       if (ok) return
     }
-    await runOrca(['emulator', 'type', text, ...scope])
+    await runOrca(['emulator', 'type', '--text', text, ...scope])
     return
   }
   if (action === 'key') {
@@ -836,7 +836,7 @@ async function dispatchPreviewInput(session: PreviewSession, body: Record<string
       const seq = ch.repeat(count)
       if (!cliDisabled) {
         const ok = await typeViaServeSimFile(orcaBin, scope, seq)
-        if (!ok) await runOrca(['emulator', 'type', seq, ...scope])
+        if (!ok) await runOrca(['emulator', 'type', '--text', seq, ...scope])
       }
       return
     }
