@@ -207,9 +207,21 @@ Launching lib/main.dart on iPhone 18 in debug mode...
 lib/main.dart:42:15: Error: The method 'incremented' isn't defined for the class '_MyHomePageState'.
 Target kernel_snapshot_program failed: Exception
 Could not build the application for the simulator.
+Target Integrity (Xcode): The iOS Simulator deployment target 'IPHONEOS_DEPLOYMENT_TARGET' is set to 13.0
+[!] CocoaPods could not find compatible versions for pod "Firebase/Core":
+  In Podfile:
+    Firebase/Core (~> 10.0)
+Because app depends on http >=1.0.0 which doesn't match any versions, version solving failed.
+pub get failed
+Could not resolve all dependencies for configuration ':app:debugCompileClasspath'.
 `
   const errs = extractBuildErrors(dartLog)
   assert.ok(errs.some((e) => e.includes("main.dart:42:15: Error: The method 'incremented'")))
   assert.ok(errs.some((e) => e.includes('Target kernel_snapshot_program failed')))
   assert.ok(errs.some((e) => e.includes('Could not build the application for the simulator')))
+  assert.ok(errs.some((e) => e.includes('Target Integrity (Xcode):')))
+  assert.ok(errs.some((e) => e.includes('[!] CocoaPods could not find compatible versions')))
+  assert.ok(errs.some((e) => e.includes('version solving failed')))
+  assert.ok(errs.some((e) => e.includes('pub get failed')))
+  assert.ok(errs.some((e) => e.includes('Could not resolve all dependencies')))
 })

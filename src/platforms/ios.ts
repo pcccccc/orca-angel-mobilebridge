@@ -241,6 +241,23 @@ shift 9
 WORKTREE_ID="$1"
 : > "$LOG"
 
+# Ensure UTF-8 locale and common Homebrew/Ruby shims so CocoaPods works in GUI-launched shells.
+case "$LANG" in *[Uu][Tt][Ff]*8*) ;; *) export LANG="en_US.UTF-8" ;; esac
+if [ -n "$LC_ALL" ]; then
+  case "$LC_ALL" in *[Uu][Tt][Ff]*8*) ;; *) export LC_ALL="en_US.UTF-8" ;; esac
+fi
+for EXTRA_PATH in \
+  "$HOME/.rbenv/shims" \
+  "$HOME/.asdf/shims" \
+  "$HOME/.local/share/mise/shims" \
+  "/opt/homebrew/opt/ruby/bin" \
+  "/opt/homebrew/bin" \
+  "/usr/local/bin"; do
+  if [ -d "$EXTRA_PATH" ]; then
+    case ":$PATH:" in *":$EXTRA_PATH:"*) ;; *) export PATH="$PATH:$EXTRA_PATH" ;; esac
+  fi
+done
+
 status() { printf '%s\n' "$*" > "$STATUS"; }
 step() { printf '\n\033[1;36m▸ %s\033[0m\n' "$*"; printf '▸ %s\n' "$*" >> "$LOG"; }
 fail() { printf '✗ %s\n' "$*" >> "$LOG"; status "failed:$*"; printf '\n\033[1;31m✗ %s\033[0m\n' "$*"; exit 1; }
@@ -356,6 +373,31 @@ boot_ios_sim() {
 if [ "$KIND" = simulator ]; then
   status preparing
   boot_ios_sim "$UDID"
+fi
+
+# Auto-install CocoaPods dependencies when a Podfile exists and Pods/ is missing or out of sync.
+PROJ_DIR="$(dirname "$CONTAINER")"
+if [ -f "$PROJ_DIR/Podfile" ]; then
+  NEED_PODS=0
+  if [ ! -d "$PROJ_DIR/Pods" ]; then
+    NEED_PODS=1
+  elif [ -f "$PROJ_DIR/Podfile.lock" ] && { [ ! -f "$PROJ_DIR/Pods/Manifest.lock" ] || ! cmp -s "$PROJ_DIR/Podfile.lock" "$PROJ_DIR/Pods/Manifest.lock"; }; then
+    NEED_PODS=1
+  fi
+  if [ "$NEED_PODS" = "1" ]; then
+    status preparing
+    step "Installing CocoaPods dependencies"
+    command -v pod > /dev/null 2>&1 || fail "Podfile found but CocoaPods (pod) is not installed"
+    (cd "$PROJ_DIR" && pod install) 2>&1 | tee -a "$LOG" || fail "pod install failed"
+    # If this was a fresh clone built via .xcodeproj before pod install generated .xcworkspace, switch to it.
+    if [ "$CONTAINER_FLAG" = "-project" ]; then
+      GEN_WS="$PROJ_DIR/$(basename "$CONTAINER" .xcodeproj).xcworkspace"
+      if [ -d "$GEN_WS" ]; then
+        CONTAINER_FLAG="-workspace"
+        CONTAINER="$GEN_WS"
+      fi
+    fi
+  fi
 fi
 
 status building

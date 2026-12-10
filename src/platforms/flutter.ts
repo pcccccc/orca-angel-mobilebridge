@@ -258,10 +258,32 @@ trap 'cleanup_stop' INT TERM
 
 cd "$PROJECT" || fail "Project folder not found: $PROJECT"
 
-# Locate Flutter binary: project-local FVM SDK first, then PATH, then standard install paths.
+# CocoaPods requires a UTF-8 locale and GUI-launched shells often omit LANG or Homebrew/Ruby shims.
+case "$LANG" in *[Uu][Tt][Ff]*8*) ;; *) export LANG="en_US.UTF-8" ;; esac
+if [ -n "$LC_ALL" ]; then
+  case "$LC_ALL" in *[Uu][Tt][Ff]*8*) ;; *) export LC_ALL="en_US.UTF-8" ;; esac
+fi
+for EXTRA_PATH in \
+  "$HOME/.pub-cache/bin" \
+  "$HOME/.rbenv/shims" \
+  "$HOME/.asdf/shims" \
+  "$HOME/.local/share/mise/shims" \
+  "/opt/homebrew/opt/ruby/bin" \
+  "/opt/homebrew/bin" \
+  "/usr/local/bin"; do
+  if [ -d "$EXTRA_PATH" ]; then
+    case ":$PATH:" in *":$EXTRA_PATH:"*) ;; *) export PATH="$PATH:$EXTRA_PATH" ;; esac
+  fi
+done
+
+# Locate Flutter binary: project-local FVM SDK first, then .fvmrc + fvm CLI, then PATH, then common installs.
 FLUTTER_BIN=""
+USE_FVM=0
 if [ -x "$PROJECT/.fvm/flutter_sdk/bin/flutter" ]; then
   FLUTTER_BIN="$PROJECT/.fvm/flutter_sdk/bin/flutter"
+elif { [ -f "$PROJECT/.fvmrc" ] || [ -f "$PROJECT/.fvm/fvm_config.json" ]; } && command -v fvm > /dev/null 2>&1; then
+  USE_FVM=1
+  FLUTTER_BIN="$(command -v fvm)"
 elif command -v flutter > /dev/null 2>&1; then
   FLUTTER_BIN="$(command -v flutter)"
 else
@@ -290,7 +312,11 @@ ADB=""
 if [ "$DEST_PLAT" = "android" ]; then
   if [ -n "$SDK" ] && [ -d "$SDK" ]; then
     export ANDROID_HOME="$SDK"
+    export ANDROID_SDK_ROOT="$SDK"
     export PATH="$SDK/platform-tools:$SDK/emulator:$PATH"
+  fi
+  if [ -f "$PROJECT/android/gradlew" ] && [ ! -x "$PROJECT/android/gradlew" ]; then
+    chmod +x "$PROJECT/android/gradlew" 2>/dev/null || true
   fi
   for STUDIO_JDK in "/Applications/Android Studio.app/Contents/jbr/Contents/Home" "/opt/android-studio/jbr" "$HOME/android-studio/jbr"; do
     if [ -z "$JAVA_HOME" ] && [ -z "$JDK" ] && [ -d "$STUDIO_JDK" ]; then JDK="$STUDIO_JDK"; fi
@@ -413,7 +439,11 @@ case "$MODE" in
   *) MODE="debug" ;;
 esac
 
-set -- run -d "$DEVICE_ID" -t "$ENTRY_TARGET" "--$MODE" --pid-file "$PID_FILE"
+if [ "$USE_FVM" = "1" ]; then
+  set -- flutter run -d "$DEVICE_ID" -t "$ENTRY_TARGET" "--$MODE" --pid-file "$PID_FILE"
+else
+  set -- run -d "$DEVICE_ID" -t "$ENTRY_TARGET" "--$MODE" --pid-file "$PID_FILE"
+fi
 if [ -n "$FLAVOR" ]; then
   set -- "$@" --flavor "$FLAVOR"
 fi

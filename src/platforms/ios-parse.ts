@@ -315,8 +315,8 @@ export function extractBuildErrors(log: string, max = 12): string[] {
     const raw = lines[i]!
     const line = raw.trim()
     if (
-      // xcodebuild, devicectl, Gradle (Kotlin `e: file:///…`, javac/aapt `ERROR:`), and Flutter/Dart errors.
-      !/(\berror:|:\d+:\d+:\s*Error:|^Error:|❌|fatal error|\*\* BUILD FAILED \*\*|Command \w+ failed|xcodebuild: error|Underlying Error:|✗ |^e: |^ERROR:|FAILURE: Build failed|^> Task \S+ FAILED|^> (?!Task |Configure )|Target kernel_snapshot_program failed:|Exception: Gradle task .* failed|Could not build the application for|Failed to build (?:iOS|Android) app|\(Xcode\):|Unhandled exception:)/.test(
+      // xcodebuild, devicectl, CocoaPods, Gradle, and Flutter/Dart/Pub errors.
+      !/(\berror:|:\d+:\d+:\s*Error:|^Error:|❌|fatal error|\*\* BUILD FAILED \*\*|Command \w+ failed|xcodebuild: error|Underlying Error:|✗ |^e: |^ERROR:|FAILURE: Build failed|^> Task \S+ FAILED|^> (?!Task |Configure )|Target kernel_snapshot_program failed:|Exception: Gradle task .* failed|Could not build the application for|Failed to build (?:iOS|Android) app|\(Xcode\):|Unhandled exception:|^\[!\] |CocoaPods not installed|Unable to find a specification for|pub get failed|version solving failed|Could not resolve all (?:files|dependencies) for configuration|Could not download )/.test(
         line
       ) ||
       /^\s*$/.test(line)

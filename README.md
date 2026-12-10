@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <code>v1.1.2</code> &nbsp;·&nbsp;
+  <code>v1.1.3</code> &nbsp;·&nbsp;
   <code>MIT License</code> &nbsp;·&nbsp;
   <code>iOS · tvOS · Android · Flutter</code> &nbsp;·&nbsp;
   <code>iPhone Duo</code> &nbsp;·&nbsp;
@@ -26,7 +26,7 @@
   <a href="#gallery">Gallery</a> &nbsp;·&nbsp;
   <a href="#quick-start">Quick Start</a> &nbsp;·&nbsp;
   <a href="#remote-mac-setup--security">Remote Bridge</a> &nbsp;·&nbsp;
-  <a href="#compatibility-matrix-v112">Compatibility</a> &nbsp;·&nbsp;
+  <a href="#compatibility-matrix-v113">Compatibility</a> &nbsp;·&nbsp;
   <a href="#roadmap">Roadmap</a> &nbsp;·&nbsp;
   <a href="#reference">CLI &amp; Settings</a>
 </p>
@@ -123,7 +123,7 @@ Both **Angel MobileBridge** and **Device Preview** automatically follow Orca Des
 |:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | `en` | `zh` | `zh-Hant` | `ko` | `ja` | `es` | `fr` | `pt` | `ru` | `tr` | `de` |
 
-## Compatibility Matrix (`v1.1.2`)
+## Compatibility Matrix (`v1.1.3`)
 
 | Capability | Status | Notes |
 |---|---|---|

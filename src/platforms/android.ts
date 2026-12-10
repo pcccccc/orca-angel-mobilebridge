@@ -235,6 +235,7 @@ JDK="$1"
 WORKTREE_ID="$2"
 : > "$LOG"
 export ANDROID_HOME="$SDK"
+export ANDROID_SDK_ROOT="$SDK"
 for STUDIO_JDK in "/Applications/Android Studio.app/Contents/jbr/Contents/Home" "/opt/android-studio/jbr" "$HOME/android-studio/jbr"; do
   if [ -z "$JAVA_HOME" ] && [ -z "$JDK" ] && [ -d "$STUDIO_JDK" ]; then JDK="$STUDIO_JDK"; fi
 done
@@ -323,7 +324,9 @@ CAP="$(printf '%s' "$VARIANT" | cut -c1 | tr '[:lower:]' '[:upper:]')$(printf '%
 step "Building $MODULE ($VARIANT)"
 MARK="$LOG.start"
 touch "$MARK"
-[ -x ./gradlew ] || fail "gradlew not found in $PROJECT"
+[ -f ./gradlew ] || fail "gradlew not found in $PROJECT"
+[ -x ./gradlew ] || chmod +x ./gradlew 2>/dev/null || true
+[ -x ./gradlew ] || fail "gradlew is not executable in $PROJECT"
 ./gradlew "$MODULE:assemble$CAP" --console=plain 2>&1 | tee -a "$LOG" || fail "Build failed"
 
 MODDIR="$(printf '%s' "$MODULE" | sed 's#^:##; s#:#/#g')"
