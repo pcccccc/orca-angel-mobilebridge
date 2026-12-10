@@ -78,6 +78,7 @@ export type PreviewFrameChunk = {
   total: number
   mime: 'image/jpeg' | 'image/png' | 'video/h264'
   mode: PreviewStreamMode
+  udid?: string
   duoInner?: boolean
   chunk: string
   /** Micro-batched MJPEG frames delivered inside a single `panels.post` message (unlocks 30-60 fps). */
@@ -149,6 +150,7 @@ export class PreviewStreamPump {
   private h264EmittedCount = 0
   private orientation: PreviewOrientation = 'portrait'
   private hingeAngle = 180
+  private foldPendingUntil = 0
   private appearance: PreviewAppearance = 'light'
   private seq = 0
   private frames = new Map<number, CachedFrame>()
@@ -159,6 +161,7 @@ export class PreviewStreamPump {
   private flushTimer: ReturnType<typeof setTimeout> | undefined
   private sharpenTimer: ReturnType<typeof setTimeout> | undefined
   private snapshotTimer: ReturnType<typeof setTimeout> | undefined
+  private h264PosterTimer: ReturnType<typeof setTimeout> | undefined
   private snapshotInFlight = false
   private lastSnapAt = 0
   private streamStartedAt = 0
@@ -204,6 +207,7 @@ export class PreviewStreamPump {
     }
     if (!sameDevice) {
       this.hingeAngle = 180
+      this.foldPendingUntil = 0
       this.appearance = 'light'
     }
     for (const sub of this.subscribers.values()) sub.lastPushedSeq = 0
@@ -441,6 +445,7 @@ export class PreviewStreamPump {
             total: totalChunks,
             mime: 'video/h264',
             mode: 'h264',
+            ...(this.target?.udid ? { udid: this.target.udid } : {}),
             ...(firstUnit.duoInner ? { duoInner: true } : {}),
             chunk: firstUnit.b64.slice(start, start + POST_CHUNK_CHARS)
           })
@@ -475,6 +480,7 @@ export class PreviewStreamPump {
         total: 1,
         mime: 'video/h264',
         mode: 'h264',
+        ...(this.target?.udid ? { udid: this.target.udid } : {}),
         ...(last.duoInner ? { duoInner: true } : {}),
         chunk: '',
         h264Batch: batch
@@ -550,6 +556,7 @@ export class PreviewStreamPump {
             total: totalChunks,
             mime: latest.mime,
             mode: latest.mode,
+            ...(this.target?.udid ? { udid: this.target.udid } : {}),
             ...(latest.duoInner ? { duoInner: true } : {}),
             chunk: latest.b64.slice(start, start + POST_CHUNK_CHARS)
           })
@@ -579,6 +586,7 @@ export class PreviewStreamPump {
           total: 1,
           mime: single.mime,
           mode: single.mode,
+          ...(this.target?.udid ? { udid: this.target.udid } : {}),
           ...(single.duoInner ? { duoInner: true } : {}),
           chunk: single.b64
         })
@@ -597,6 +605,7 @@ export class PreviewStreamPump {
           total: 1,
           mime: last.mime,
           mode: last.mode,
+          ...(this.target?.udid ? { udid: this.target.udid } : {}),
           ...(last.duoInner ? { duoInner: true } : {}),
           chunk: '',
           batch
@@ -633,9 +642,54 @@ export class PreviewStreamPump {
     }
   }
 
+  private pushH264PosterSnapshot(expectedTarget: PreviewTarget): void {
+    if (!this.onChunk || this.target !== expectedTarget || this.mode !== 'h264' || this.h264EmittedCount > 0) return
+    void fetch(`${expectedTarget.previewUrl}/frame.png?t=${Date.now()}`, {
+      signal: AbortSignal.timeout(8_000)
+    })
+      .then(async (res) => {
+        if (!res.ok || this.target !== expectedTarget || this.mode !== 'h264' || this.h264EmittedCount > 0) return
+        const bytes = Buffer.from(await res.arrayBuffer())
+        if (bytes.length <= 100 || this.target !== expectedTarget || this.mode !== 'h264' || this.h264EmittedCount > 0) return
+        const b64 = bytes.toString('base64')
+        const now = Date.now()
+        this.seq++
+        const posterSeq = this.seq
+        this.frames.set(posterSeq, { seq: posterSeq, at: now, b64, mime: 'image/png', mode: 'snapshot' })
+        const totalChunks = Math.max(1, Math.ceil(b64.length / POST_CHUNK_CHARS))
+        this.pruneSubscribers(now)
+        for (const panelId of this.subscribers.keys()) {
+          for (let idx = 0; idx < totalChunks; idx++) {
+            const start = idx * POST_CHUNK_CHARS
+            this.onChunk?.(panelId, {
+              seq: posterSeq,
+              idx,
+              total: totalChunks,
+              mime: 'image/png',
+              mode: 'h264',
+              udid: expectedTarget.udid,
+              chunk: b64.slice(start, start + POST_CHUNK_CHARS)
+            })
+            this.postTimestamps.push(now)
+          }
+        }
+      })
+      .catch(() => undefined)
+  }
+
   private startH264Stream(): void {
     if (this.streamReq || !this.target || !this.target.hasH264 || this.h264Disabled) return
     this.streamStartedAt = Date.now()
+    const startedTarget = this.target
+    if (this.h264PosterTimer) clearTimeout(this.h264PosterTimer)
+    // Static Android home screens may not emit an H.264 IDR until motion occurs; show a 1-shot poster frame quickly.
+    this.h264PosterTimer = setTimeout(() => {
+      this.h264PosterTimer = undefined
+      if (this.target === startedTarget && this.mode === 'h264' && this.h264EmittedCount === 0 && this.hasLiveSubscribers()) {
+        this.pushH264PosterSnapshot(startedTarget)
+      }
+    }, 1_100)
+    ;(this.h264PosterTimer as { unref?: () => void }).unref?.()
     const sep = this.target.previewUrl.includes('?') ? '&' : '?'
     const streamUrl = `${this.target.previewUrl}/h264${sep}q=${encodeURIComponent(this.scaler.quality())}`
     const requestFn = streamUrl.startsWith('https://') ? httpsRequest : httpRequest
@@ -748,7 +802,7 @@ export class PreviewStreamPump {
           const duoInner = item.duoHeader !== undefined
             ? item.duoHeader
             : Boolean(dim && Math.max(dim.width, dim.height) >= 2400)
-          if (isFoldable && (item.duoHeader !== undefined || dim)) {
+          if (isFoldable && (item.duoHeader !== undefined || dim) && Date.now() >= this.foldPendingUntil) {
             if (!duoInner && this.hingeAngle > 15) this.hingeAngle = 0
             else if (duoInner && this.hingeAngle <= 15) this.hingeAngle = 180
           }
@@ -898,12 +952,14 @@ export class PreviewStreamPump {
       }
     }
 
-    if (this.mode === 'snapshot') {
+    if (this.mode === 'snapshot' || (this.mode === 'h264' && this.frames.size === 0)) {
       try {
         await this.fetchSnapshotFrame()
       } catch (e) {
-        this.lastError = (e as Error).message
-        return { ok: false, error: this.lastError }
+        if (this.mode === 'snapshot') {
+          this.lastError = (e as Error).message
+          return { ok: false, error: this.lastError }
+        }
       }
     }
 
@@ -965,15 +1021,27 @@ export class PreviewStreamPump {
       }
       return { ok: true }
     }
+    const isFoldAction = payload.action === 'fold' && Number.isFinite(Number(payload.angle))
+    const prevHingeAngle = this.hingeAngle
+    if (isFoldAction) {
+      // Hold our target hinge angle while `fold <deg>` executes so in-flight outer frames cannot
+      // snap Closed (0°) -> Partially Open (120°) back to 0° and then jump straight to Open (180°).
+      this.hingeAngle = Math.round(Math.max(0, Math.min(180, Number(payload.angle))))
+      this.foldPendingUntil = Date.now() + 20_000
+    }
     try {
       const res = await fetch(`${this.target.previewUrl}/input`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(15_000)
+        signal: AbortSignal.timeout(isFoldAction ? 22_000 : 15_000)
       })
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; code?: string; error?: string }
       if (!res.ok || data.ok === false) {
+        if (isFoldAction) {
+          this.hingeAngle = prevHingeAngle
+          this.foldPendingUntil = 0
+        }
         return {
           ok: false,
           ...(data.code ? { code: data.code } : {}),
@@ -993,14 +1061,19 @@ export class PreviewStreamPump {
       ) {
         this.orientation = payload.orientation
       }
-      if (payload.action === 'fold' && Number.isFinite(Number(payload.angle))) {
+      if (isFoldAction) {
         this.hingeAngle = Math.round(Math.max(0, Math.min(180, Number(payload.angle))))
+        this.foldPendingUntil = Date.now() + 2_500
       }
       if (payload.action === 'appearance' && (payload.style === 'light' || payload.style === 'dark')) {
         this.appearance = payload.style
       }
       return { ok: true }
     } catch (e) {
+      if (isFoldAction) {
+        this.hingeAngle = prevHingeAngle
+        this.foldPendingUntil = 0
+      }
       return { ok: false, error: (e as Error).message }
     }
   }
@@ -1035,6 +1108,10 @@ export class PreviewStreamPump {
     if (this.snapshotTimer) {
       clearTimeout(this.snapshotTimer)
       this.snapshotTimer = undefined
+    }
+    if (this.h264PosterTimer) {
+      clearTimeout(this.h264PosterTimer)
+      this.h264PosterTimer = undefined
     }
     if (this.streamReq) {
       const req = this.streamReq

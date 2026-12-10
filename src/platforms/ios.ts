@@ -3,6 +3,7 @@
 import { readdir, readFile, rm } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import { exec } from '../exec'
+import { resolveOrcaBinary } from '../orca-cli'
 import { spawnRunner, workDir, writeScript } from './runner'
 import type { Destination, Device, ProjectRef } from '../types'
 import {
@@ -168,6 +169,26 @@ export async function createSimulator(name: string, base: Device): Promise<strin
   if (!base.deviceTypeId || !base.runtimeId) throw new Error(`${base.name} is not a simulator`)
   const { stdout } = await exec('xcrun', ['simctl', 'create', name, base.deviceTypeId, base.runtimeId])
   return stdout.trim()
+}
+
+/** Stops any attached Orca helper and shuts down an iOS/tvOS simulator cleanly. */
+export async function shutdownIosSimulator(udid: string): Promise<void> {
+  if (!udid || udid.length > 128 || udid.startsWith('-') || !/^[A-Za-z0-9._:@-]+$/.test(udid)) {
+    throw new Error('Invalid simulator UDID')
+  }
+  if (process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI !== '1') {
+    await exec(resolveOrcaBinary(), ['emulator', 'shutdown', '--device', udid, '--json'], {
+      timeoutMs: 15_000
+    }).catch(() => undefined)
+  }
+  if (process.platform !== 'darwin') return
+  try {
+    await exec('xcrun', ['simctl', 'shutdown', udid], { timeoutMs: 15_000 })
+  } catch (e) {
+    const msg = (e as Error).message || ''
+    if (/current state:\s*Shutdown/i.test(msg) || /already.*shutdown/i.test(msg)) return
+    throw e
+  }
 }
 
 export type RunRequest = {

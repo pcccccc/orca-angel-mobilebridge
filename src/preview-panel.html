@@ -216,12 +216,28 @@
     display: flex; flex-direction: column; gap: 2px;
     max-height: 296px; overflow-y: auto; scrollbar-width: thin;
   }
+  .dev-row {
+    display: flex; align-items: center; gap: 2px; border-radius: 8px; padding-right: 4px;
+    transition-property: background-color; transition-duration: 110ms; transition-timing-function: ease-out;
+  }
+  .dev-row:hover { background: var(--dh-pill-hover); }
+  .dev-row.selected { background: var(--dh-pill-active-bg); }
   .dev-item {
-    width: 100%; justify-content: space-between; align-items: center; gap: 10px;
+    width: 100%; flex: 1; min-width: 0; justify-content: space-between; align-items: center; gap: 10px;
     padding: 6px 8px; border-radius: 8px; text-align: left;
   }
+  .dev-row .dev-item:hover:not(:disabled) { background: transparent; }
+  .dev-row .dev-item:active { transform: none; }
   .dev-item:hover:not(:disabled) { background: var(--dh-pill-hover); }
   .dev-item.selected { background: var(--dh-pill-active-bg); }
+  .dev-power-btn {
+    width: 24px; height: 24px; padding: 0; border-radius: 6px; flex-shrink: 0;
+    color: var(--dh-muted); opacity: 0.72;
+  }
+  .dev-power-btn svg { width: 13px; height: 13px; }
+  .dev-power-btn:hover:not(:disabled) { background: rgba(255, 69, 58, 0.16); color: #ff453a; opacity: 1; }
+  .dev-power-btn.is-busy { opacity: 0.85; color: var(--dh-text); }
+  .dev-power-btn.is-busy svg { animation: dh-spin 700ms linear infinite; }
   .dev-item-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
   .dev-item-ico {
     width: 24px; height: 24px; border-radius: 6px; flex-shrink: 0;
@@ -395,7 +411,7 @@
   #screen { display: block; cursor: pointer; touch-action: none; }
   .frame.tv #screen { cursor: default; }
 
-  /* Subtle translucent fold crease cue when iPhone Duo is in Partially Open (Book) pose */
+  /* Subtle translucent fold crease cue + 1:1 Apple Xcode 27.2 Device Hub 3D Hinged Half-Open Bezel */
   #fold-crease {
     position: absolute; pointer-events: none; opacity: 0; transition: opacity 220ms ease;
     left: 50%; top: 0; bottom: 0; width: 14px; transform: translateX(-50%);
@@ -406,6 +422,111 @@
     background: linear-gradient(180deg, transparent, rgba(0,0,0,0.34) 44%, rgba(255,255,255,0.16) 50%, rgba(0,0,0,0.34) 56%, transparent);
   }
   #fold-crease.show { opacity: 1; }
+
+  .duo-wings {
+    display: none; position: relative; align-items: stretch; justify-content: center;
+    perspective: calc(var(--duo-span, 420px) * 3.35);
+    perspective-origin: 50% 50%;
+    transform-style: preserve-3d;
+    padding: 8px 4px;
+  }
+  .frame.duo-partial {
+    padding: 0; border-radius: 0; background: transparent; box-shadow: none;
+  }
+  .frame.duo-partial > .screen-clip { display: none; }
+  .frame.duo-partial > .duo-wings { display: flex; flex-direction: row; }
+  .frame.duo-partial.duo-tabletop > .duo-wings { flex-direction: column; padding: 4px 8px; }
+
+  .duo-wing {
+    position: relative; display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(160deg, #2d2d31 0%, #18181b 50%, #111114 100%);
+    box-shadow: 0 22px 52px rgba(0, 0, 0, 0.56), 0 4px 14px rgba(0, 0, 0, 0.30);
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    backface-visibility: hidden;
+  }
+  html.light .duo-wing {
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.20), 0 4px 12px rgba(0, 0, 0, 0.10);
+  }
+  .duo-wing-a {
+    padding: 6px 0 6px 6px;
+    border: 1.5px solid rgba(255, 255, 255, 0.18);
+    border-right: none;
+    border-radius: 30px 4px 4px 30px;
+    transform-origin: right center;
+    transform: rotateY(var(--duo-tilt, 12deg));
+  }
+  .duo-wing-b {
+    padding: 6px 6px 6px 0;
+    border: 1.5px solid rgba(255, 255, 255, 0.18);
+    border-left: none;
+    border-radius: 4px 30px 30px 4px;
+    transform-origin: left center;
+    transform: rotateY(calc(var(--duo-tilt, 12deg) * -1));
+  }
+  html.light .duo-wing-a { border-color: rgba(0, 0, 0, 0.24); }
+  html.light .duo-wing-b { border-color: rgba(0, 0, 0, 0.24); }
+
+  .frame.duo-tabletop .duo-wing-a {
+    padding: 6px 6px 0 6px;
+    border: 1.5px solid rgba(255, 255, 255, 0.18);
+    border-bottom: none;
+    border-radius: 30px 30px 4px 4px;
+    transform-origin: center bottom;
+    transform: rotateX(calc(var(--duo-tilt, 12deg) * -1));
+  }
+  .frame.duo-tabletop .duo-wing-b {
+    padding: 0 6px 6px 6px;
+    border: 1.5px solid rgba(255, 255, 255, 0.18);
+    border-top: none;
+    border-radius: 4px 4px 30px 30px;
+    transform-origin: center top;
+    transform: rotateX(var(--duo-tilt, 12deg));
+  }
+  html.light .frame.duo-tabletop .duo-wing-a,
+  html.light .frame.duo-tabletop .duo-wing-b { border-color: rgba(0, 0, 0, 0.24); }
+
+  .duo-wing-clip {
+    position: relative; overflow: hidden; background: #000; display: flex;
+  }
+  .duo-wing-a .duo-wing-clip { border-radius: 24px 0 0 24px; }
+  .duo-wing-b .duo-wing-clip { border-radius: 0 24px 24px 0; }
+  .frame.duo-tabletop .duo-wing-a .duo-wing-clip { border-radius: 24px 24px 0 0; }
+  .frame.duo-tabletop .duo-wing-b .duo-wing-clip { border-radius: 0 0 24px 24px; }
+
+  .duo-wing-canvas { display: block; cursor: pointer; touch-action: none; }
+  .bezel-wrap.pan-ready .duo-wing-canvas,
+  .bezel-wrap.panning .duo-wing-canvas { cursor: inherit; }
+
+  .duo-wing-shade {
+    position: absolute; inset: 0; pointer-events: none;
+    opacity: var(--duo-shade, 0.85); transition: opacity 240ms ease;
+  }
+  .duo-wing-a .duo-wing-shade {
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0.025) 0%, transparent 28%, transparent 78%, rgba(0, 0, 0, 0.14) 94%, rgba(0, 0, 0, 0.22) 100%);
+  }
+  .duo-wing-b .duo-wing-shade {
+    background: linear-gradient(90deg, rgba(0, 0, 0, 0.19) 0%, rgba(255, 255, 255, 0.05) 5%, transparent 20%, transparent 76%, rgba(255, 255, 255, 0.02) 100%);
+  }
+  .frame.duo-tabletop .duo-wing-a .duo-wing-shade {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.025) 0%, transparent 28%, transparent 78%, rgba(0, 0, 0, 0.14) 94%, rgba(0, 0, 0, 0.22) 100%);
+  }
+  .frame.duo-tabletop .duo-wing-b .duo-wing-shade {
+    background: linear-gradient(180deg, rgba(0, 0, 0, 0.19) 0%, rgba(255, 255, 255, 0.05) 5%, transparent 20%, transparent 76%, rgba(255, 255, 255, 0.02) 100%);
+  }
+
+  .duo-hw-btn {
+    position: absolute; pointer-events: none;
+    background: linear-gradient(180deg, rgba(168, 170, 178, 0.56), rgba(92, 94, 102, 0.44));
+    box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.45);
+  }
+  .duo-hw-vol1 { top: -3px; right: 34%; width: 11%; height: 2px; border-radius: 1.5px 1.5px 0 0; }
+  .duo-hw-vol2 { top: -3px; right: 19%; width: 11%; height: 2px; border-radius: 1.5px 1.5px 0 0; }
+  .duo-hw-side { right: -3px; top: 30%; width: 2px; height: 14%; border-radius: 0 1.5px 1.5px 0; }
+  .duo-hw-cam  { right: -3px; top: 63%; width: 2px; height: 14%; border-radius: 0 1.5px 1.5px 0; }
+  .frame.duo-tabletop .duo-hw-btn { display: none; }
+  .duo-wings.flash-go .duo-wing-clip::after {
+    content: ""; position: absolute; inset: 0; background: #fff; opacity: 0.7; pointer-events: none;
+  }
 
   #flash {
     position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none;
@@ -672,6 +793,24 @@
           <div id="flash"></div>
           <div id="drag-dot"></div>
         </div>
+        <div id="duo-wings" class="duo-wings">
+          <div class="duo-wing duo-wing-a">
+            <div class="duo-wing-clip">
+              <canvas id="wing-a" class="duo-wing-canvas" width="200" height="300"></canvas>
+              <div class="duo-wing-shade"></div>
+            </div>
+          </div>
+          <div class="duo-wing duo-wing-b">
+            <div class="duo-wing-clip">
+              <canvas id="wing-b" class="duo-wing-canvas" width="200" height="300"></canvas>
+              <div class="duo-wing-shade"></div>
+            </div>
+            <span class="duo-hw-btn duo-hw-vol1" aria-hidden="true"></span>
+            <span class="duo-hw-btn duo-hw-vol2" aria-hidden="true"></span>
+            <span class="duo-hw-btn duo-hw-side" aria-hidden="true"></span>
+            <span class="duo-hw-btn duo-hw-cam" aria-hidden="true"></span>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -906,6 +1045,11 @@ const connectingEl = document.getElementById('connecting');
 const frameEl = document.getElementById('frame');
 const canvasEl = document.getElementById('screen');
 const ctx = canvasEl.getContext('2d', { alpha: false });
+const duoWingsEl = document.getElementById('duo-wings');
+const wingACanvas = document.getElementById('wing-a');
+const wingACtx = wingACanvas.getContext('2d', { alpha: false });
+const wingBCanvas = document.getElementById('wing-b');
+const wingBCtx = wingBCanvas.getContext('2d', { alpha: false });
 const foldCreaseEl = document.getElementById('fold-crease');
 const flashEl = document.getElementById('flash');
 const dragDot = document.getElementById('drag-dot');
@@ -1054,6 +1198,8 @@ let previewWorkspaceKey = '';
 let devicesLoading = false;
 let devicesError = '';
 let switchingDevice = false;
+let pendingSwitchUdid = '';
+let shuttingDownUdid = '';
 
 let current = null;
 let heartbeatTimer = null;
@@ -1079,6 +1225,7 @@ let orientation = 'portrait';
 let appliedRotationDeg = 0;
 let lastDuoInner = false;
 let hingeAngle = 180;
+let foldPendingUntil = 0;
 let appearance = 'light';
 let quality = 'auto';
 let lastFrameData = null;
@@ -1096,10 +1243,18 @@ function toast(msg) {
 function updateFpsLabel(mode) {
   const now = performance.now();
   frameTimes.push(now);
-  while (frameTimes.length && now - frameTimes[0] > 1500) frameTimes.shift();
-  const fps = frameTimes.length > 1
-    ? Math.round(((frameTimes.length - 1) * 1000) / Math.max(1, now - frameTimes[0]))
-    : 0;
+  while (frameTimes.length && now - frameTimes[0] > 1000) frameTimes.shift();
+  // Measure active-motion cadence by ignoring >160ms static idle pauses (CoreSimulator renders on demand).
+  let activeSum = 0;
+  let activeCount = 0;
+  for (let i = 1; i < frameTimes.length; i++) {
+    const gap = frameTimes[i] - frameTimes[i - 1];
+    if (gap > 0 && gap <= 160) {
+      activeSum += gap;
+      activeCount++;
+    }
+  }
+  const fps = activeCount >= 2 ? Math.min(120, Math.round((activeCount * 1000) / activeSum)) : 0;
   const host = displayHost(current && current.host);
   const snap = t('preview.snapshot', null, 'Snapshot');
   const text = mode === 'h264'
@@ -1114,7 +1269,7 @@ function updateFpsLabel(mode) {
     if (current && current.active) {
       subEl.textContent = mode === 'h264' ? 'H.264 · ' + host : mode === 'mjpeg' ? host : snap + ' · ' + host;
     }
-  }, 1800);
+  }, 900);
 }
 
 function updateRotateButtons() {
@@ -1151,6 +1306,44 @@ function updateQualityButton() {
   btnQuality.setAttribute('data-tip', tips[quality] || tips.auto);
 }
 
+function isDuoPartialActive() {
+  return Boolean(current && current.isFoldable && lastDuoInner && hingeAngle > 15 && hingeAngle < 165);
+}
+
+function syncDuoWingCanvases() {
+  if (!isDuoPartialActive() || !canvasEl.width || !canvasEl.height) return;
+  const w = canvasEl.width;
+  const h = canvasEl.height;
+  const isTabletop = h > w;
+  if (isTabletop) {
+    const halfH = Math.max(1, Math.floor(h / 2));
+    const remH = Math.max(1, h - halfH);
+    if (wingACanvas.width !== w || wingACanvas.height !== halfH) {
+      wingACanvas.width = w;
+      wingACanvas.height = halfH;
+    }
+    if (wingBCanvas.width !== w || wingBCanvas.height !== remH) {
+      wingBCanvas.width = w;
+      wingBCanvas.height = remH;
+    }
+    wingACtx.drawImage(canvasEl, 0, 0, w, halfH, 0, 0, w, halfH);
+    wingBCtx.drawImage(canvasEl, 0, halfH, w, remH, 0, 0, w, remH);
+  } else {
+    const halfW = Math.max(1, Math.floor(w / 2));
+    const remW = Math.max(1, w - halfW);
+    if (wingACanvas.width !== halfW || wingACanvas.height !== h) {
+      wingACanvas.width = halfW;
+      wingACanvas.height = h;
+    }
+    if (wingBCanvas.width !== remW || wingBCanvas.height !== h) {
+      wingBCanvas.width = remW;
+      wingBCanvas.height = h;
+    }
+    wingACtx.drawImage(canvasEl, 0, 0, halfW, h, 0, 0, halfW, h);
+    wingBCtx.drawImage(canvasEl, halfW, 0, remW, h, 0, 0, remW, h);
+  }
+}
+
 function updateHingeUI(angle) {
   hingeAngle = Math.round(Math.max(0, Math.min(180, Number(angle) || 0)));
   hingeSliderEl.value = String(hingeAngle);
@@ -1162,10 +1355,22 @@ function updateHingeUI(angle) {
       (p === 180 && hingeAngle >= 165);
     btn.classList.toggle('pose-active', match);
   }
-  const showCrease = Boolean(current && current.isFoldable && hingeAngle > 15 && hingeAngle < 165);
-  foldCreaseEl.classList.toggle('show', showCrease);
-  foldCreaseEl.classList.toggle('horizontal', canvasEl.height > canvasEl.width);
+  const showPartial = isDuoPartialActive();
+  const isTabletop = canvasEl.height > canvasEl.width;
+  const foldFactor = Math.min(1, Math.max(0, (180 - hingeAngle) / 120));
+  const tiltDeg = Number((5 + foldFactor * 16).toFixed(2));
+  const shadeOpacity = Number((0.45 + foldFactor * 0.55).toFixed(2));
+  duoWingsEl.style.setProperty('--duo-tilt', tiltDeg + 'deg');
+  duoWingsEl.style.setProperty('--duo-shade', String(shadeOpacity));
+  frameEl.classList.toggle('duo-partial', showPartial);
+  frameEl.classList.toggle('duo-tabletop', showPartial && isTabletop);
+  foldCreaseEl.classList.toggle('show', false);
+  foldCreaseEl.classList.toggle('horizontal', isTabletop);
   frameEl.classList.toggle('duo-closed', Boolean(current && current.isFoldable && hingeAngle <= 15));
+  if (showPartial && hasFrame) {
+    syncDuoWingCanvases();
+    fitCanvas(false);
+  }
 }
 
 function syncFrameVisibility() {
@@ -1228,19 +1433,53 @@ function armFrameWatchdog() {
   }, delay);
 }
 
+function frameClassForDevice(dev) {
+  const isTv = dev && (dev.osFamily === 'tvos' || dev.deviceType === 'tv' || /apple tv/i.test(dev.deviceName || dev.name || ''));
+  const isAndroid = dev && dev.platform === 'android';
+  const isIpad = !isTv && dev && (/\bipad\b/i.test(dev.deviceName || dev.name || '') || (isAndroid && /\btablet\b|\bpad\b/i.test(dev.deviceName || dev.name || '')));
+  return isTv ? 'frame tv' : isIpad ? 'frame ipad' : isAndroid ? 'frame android' : 'frame';
+}
+
+function resetDeviceVisualState(targetDev) {
+  hasFrame = false;
+  lastFrameData = null;
+  queuedFrame = null;
+  chunkBuffer = null;
+  watchdogStep = 0;
+  zoomMode = 'fit';
+  zoomScale = 1;
+  lastDuoInner = false;
+  appliedRotationDeg = 0;
+  orientation = 'portrait';
+  hingeAngle = 180;
+  foldPendingUntil = 0;
+  h264Failed = false;
+  frameTimes.length = 0;
+  clearTimeout(fpsIdleTimer);
+  clearBatchQueue();
+  resetH264Decoder();
+  clearFrameWatchdog();
+  foldCreaseEl.classList.remove('show');
+  blockedBanner.classList.remove('show');
+  frameEl.classList.remove('duo-partial', 'duo-tabletop', 'duo-closed');
+  if (canvasEl.width && canvasEl.height) {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, canvasEl.width, canvasEl.height);
+  }
+  if (targetDev) {
+    frameEl.className = frameClassForDevice(targetDev) + ' awaiting';
+  } else {
+    frameEl.classList.remove('duo-closed');
+  }
+}
+
 function applyState(s) {
   const prevOrientation = orientation;
   current = s;
   if (!s || !s.active) {
-    hasFrame = false;
-    lastFrameData = null;
+    resetDeviceVisualState(null);
     deviceKey = '';
     streamKey = '';
-    chunkBuffer = null;
-    clearBatchQueue();
-    resetH264Decoder();
-    watchdogStep = 0;
-    clearFrameWatchdog();
     syncFrameVisibility();
     dot.className = 'dot';
     titleEl.textContent = t('preview.title', null, 'Device Preview');
@@ -1262,18 +1501,14 @@ function applyState(s) {
     morePopEl.classList.remove('show');
     blockedBanner.classList.remove('show');
     kbdPopEl.classList.remove('show');
+    if (devicePopEl.classList.contains('show')) renderDevicePopover();
     return;
   }
   const nextDeviceKey = (s.udid || '') + '|' + (s.deviceName || '') + '|' + (s.platform || '') + '|' + (s.osFamily || '');
   const nextStreamKey = nextDeviceKey + '|' + (s.previewUrl || '');
-  if (deviceKey && nextDeviceKey !== deviceKey) {
-    hasFrame = false;
-    lastFrameData = null;
-    watchdogStep = 0;
-    zoomMode = 'fit';
-    zoomScale = 1;
-  }
-  if (streamKey && nextStreamKey !== streamKey) {
+  if (nextDeviceKey !== deviceKey) {
+    resetDeviceVisualState(s);
+  } else if (streamKey && nextStreamKey !== streamKey) {
     chunkBuffer = null;
     clearBatchQueue();
     resetH264Decoder();
@@ -1282,12 +1517,22 @@ function applyState(s) {
   }
   deviceKey = nextDeviceKey;
   streamKey = nextStreamKey;
+  if (s.host && previewDevicesHost && s.host !== previewDevicesHost) {
+    previewDevices = [];
+    previewDevicesHost = s.host;
+    previewWorkspaceKey = '';
+  } else if (s.udid && previewDevices.length) {
+    const hit = previewDevices.find((d) => d.udid === s.udid);
+    if (hit && hit.kind === 'simulator' && hit.state !== 'booted') hit.state = 'booted';
+  }
 
   const isTv = s.osFamily === 'tvos';
   const isAndroid = s.platform === 'android';
   const isDuo = Boolean(s.isFoldable);
   const isIpad = !isTv && (/\bipad\b/i.test(s.deviceName || '') || (isAndroid && /\btablet\b|\bpad\b/i.test(s.deviceName || '')));
 
+  const connSpan = connectingEl.querySelector('span:last-child');
+  if (connSpan) connSpan.textContent = t('preview.connectingDisplay', null, 'Connecting to display…');
   titleEl.textContent = s.deviceName || t('preview.simulators', null, 'Simulator');
   subEl.textContent = s.mode === 'h264'
     ? 'H.264 · ' + displayHost(s.host)
@@ -1404,8 +1649,9 @@ function computeFitScale() {
   if (!canvasEl.width || !canvasEl.height || !bezelWrapEl.clientWidth || !bezelWrapEl.clientHeight) return 1;
   const ref = logicalRefSize();
   const isTv = Boolean(current && current.osFamily === 'tvos');
-  const bezelPadX = (isTv ? 16 : 18) + 16;
-  const bezelPadY = (isTv ? 22 : 18) + 16;
+  const partial = isDuoPartialActive();
+  const bezelPadX = (isTv ? 16 : 18) + (partial ? 34 : 16);
+  const bezelPadY = (isTv ? 22 : 18) + (partial ? 38 : 16);
   const maxW = Math.max(120, bezelWrapEl.clientWidth - bezelPadX);
   const maxH = Math.max(120, bezelWrapEl.clientHeight - bezelPadY);
   return Math.min(maxW / ref.w, maxH / ref.h);
@@ -1456,8 +1702,25 @@ function fitCanvas(preserveCenter) {
     : 0.5;
   const ref = logicalRefSize();
   const scale = effectiveZoomScale();
-  canvasEl.style.width = Math.max(1, Math.floor(ref.w * scale)) + 'px';
-  canvasEl.style.height = Math.max(1, Math.floor(ref.h * scale)) + 'px';
+  const dispW = Math.max(1, Math.floor(ref.w * scale));
+  const dispH = Math.max(1, Math.floor(ref.h * scale));
+  canvasEl.style.width = dispW + 'px';
+  canvasEl.style.height = dispH + 'px';
+  const isTabletop = dispH > dispW;
+  duoWingsEl.style.setProperty('--duo-span', (isTabletop ? dispH : dispW) + 'px');
+  if (isTabletop) {
+    const halfH = Math.max(1, Math.floor(dispH / 2));
+    wingACanvas.style.width = dispW + 'px';
+    wingACanvas.style.height = halfH + 'px';
+    wingBCanvas.style.width = dispW + 'px';
+    wingBCanvas.style.height = Math.max(1, dispH - halfH) + 'px';
+  } else {
+    const halfW = Math.max(1, Math.floor(dispW / 2));
+    wingACanvas.style.width = halfW + 'px';
+    wingACanvas.style.height = dispH + 'px';
+    wingBCanvas.style.width = Math.max(1, dispW - halfW) + 'px';
+    wingBCanvas.style.height = dispH + 'px';
+  }
   if (zoomMode === 'fit') {
     bezelWrapEl.scrollLeft = 0;
     bezelWrapEl.scrollTop = 0;
@@ -1507,8 +1770,15 @@ function toggleZoomActual() {
   }
 }
 
+let resizeRaf = 0;
 if (typeof ResizeObserver !== 'undefined') {
-  new ResizeObserver(() => fitCanvas(false)).observe(bezelWrapEl);
+  new ResizeObserver(() => {
+    if (resizeRaf) return;
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = 0;
+      fitCanvas(false);
+    });
+  }).observe(bezelWrapEl);
 }
 window.addEventListener('resize', () => fitCanvas(false));
 
@@ -1546,6 +1816,11 @@ function drawVisualSource(source, srcW, srcH, isInner) {
   ctx.drawImage(source, 0, 0);
   ctx.restore();
   foldCreaseEl.classList.toggle('horizontal', targetH > targetW);
+  if (isDuoPartialActive()) {
+    frameEl.classList.add('duo-partial');
+    frameEl.classList.toggle('duo-tabletop', targetH > targetW);
+    syncDuoWingCanvases();
+  }
   if (!hasFrame) {
     hasFrame = true;
     watchdogStep = 0;
@@ -1562,8 +1837,13 @@ function drawDecodedBitmap(bitmap, b64, mime, duoInner) {
   lastFrameData = { b64, mime, duoInner: isInner };
   if (prevDuoInner !== isInner) updateRotateButtons();
   if (current && current.isFoldable) {
-    if (!isInner && hingeAngle > 15) updateHingeUI(0);
-    else if (isInner && hingeAngle <= 15) updateHingeUI(180);
+    if (Date.now() >= foldPendingUntil) {
+      if (!isInner && hingeAngle > 15) updateHingeUI(0);
+      else if (isInner && hingeAngle <= 15) updateHingeUI(180);
+    } else if (prevDuoInner !== isInner) {
+      // Inner display just woke up for our pending fold angle (e.g. Closed 0° -> Partially Open 120°).
+      updateHingeUI(hingeAngle);
+    }
   }
   try {
     drawVisualSource(bitmap, bitmap.width, bitmap.height, isInner);
@@ -1662,6 +1942,7 @@ function ensureH264Decoder(codec) {
     h264Decoder = new VideoDecoder({
       output: (videoFrame) => {
         try {
+          if (switchingDevice || (current && current.mode !== 'h264')) return;
           const w = videoFrame.displayWidth || videoFrame.codedWidth;
           const h = videoFrame.displayHeight || videoFrame.codedHeight;
           drawVisualSource(videoFrame, w, h, lastDuoInner);
@@ -1724,7 +2005,8 @@ function feedH264Batch(units) {
 }
 
 function handlePushedChunk(pkt) {
-  if (!pkt || !pkt.seq) return;
+  if (!pkt || !pkt.seq || switchingDevice) return;
+  if (pkt.udid && current && current.udid && pkt.udid !== current.udid) return;
   if (Array.isArray(pkt.h264Batch) && pkt.h264Batch.length > 0) {
     chunkBuffer = null;
     feedH264Batch(pkt.h264Batch);
@@ -1745,8 +2027,10 @@ function handlePushedChunk(pkt) {
       feedH264Batch([{ seq: pkt.seq, data: pkt.chunk, key: true, tsMs: performance.now(), duoInner }]);
       return;
     }
-    if (batchQueue.length > 0) clearBatchQueue();
-    scheduleDraw(pkt.chunk, pkt.mime || 'image/jpeg', pkt.mode || 'mjpeg', duoInner);
+    enqueueMjpegBatch(
+      [{ seq: pkt.seq, chunk: pkt.chunk, mime: pkt.mime || 'image/jpeg', dtMs: 16, duoInner }],
+      pkt.mode || 'mjpeg'
+    );
     return;
   }
   if (!chunkBuffer || chunkBuffer.seq !== pkt.seq) {
@@ -1869,7 +2153,10 @@ async function refreshState(forceAttach) {
   try {
     if (forceAttach) {
       subEl.textContent = t('preview.connecting', null, 'Connecting…');
-      await window.orca.plugin.request('preview.open', {}, { timeoutMs: 45000 });
+      const payload = { focusPanel: false };
+      if (current && current.udid) payload.udid = current.udid;
+      if (previewWorkspaceKey) payload.key = previewWorkspaceKey;
+      await window.orca.plugin.request('preview.open', payload, { timeoutMs: 85000 });
     }
     const want = document.visibilityState !== 'hidden';
     // Clear any stale partial chunk BEFORE subscribing so chunks pushed by subscribe are never wiped.
@@ -1917,7 +2204,8 @@ function sendCoalescedGesture(payload) {
 
 async function sendInput(payload, retried) {
   try {
-    const res = await window.orca.plugin.request('preview.input', payload, { timeoutMs: 15000 });
+    const timeoutMs = payload && payload.action === 'fold' ? 22000 : 15000;
+    const res = await window.orca.plugin.request('preview.input', payload, { timeoutMs });
     if (!res || !res.ok) {
       if (res && res.code === 'emulator_input_blocked') {
         blockedBanner.classList.add('show');
@@ -1956,17 +2244,49 @@ function toSensorCoords(vx, vy) {
   };
 }
 
-function normCoords(ev) {
+function normCoords(ev, surfaceEl, surfaceKind) {
+  const el = surfaceEl || canvasEl;
+  const kind = surfaceKind || 'full';
+  if (kind === 'wingA' || kind === 'wingB') {
+    const cw = el.clientWidth;
+    const ch = el.clientHeight;
+    if (!cw || !ch) return null;
+    const isTabletop = frameEl.classList.contains('duo-tabletop');
+    let lx = ev.offsetX / cw;
+    let ly = ev.offsetY / ch;
+    let vx;
+    let vy;
+    // Use Chromium's inverse-3D projected offsetX/offsetY inside the wing; fall back to stage bounds if dragging across the hinge.
+    if (ev.target === el && lx >= -0.02 && lx <= 1.02 && ly >= -0.02 && ly <= 1.02) {
+      lx = Math.max(0, Math.min(1, lx));
+      ly = Math.max(0, Math.min(1, ly));
+      if (isTabletop) {
+        vx = lx;
+        vy = kind === 'wingA' ? ly * 0.5 : 0.5 + ly * 0.5;
+      } else {
+        vx = kind === 'wingA' ? lx * 0.5 : 0.5 + lx * 0.5;
+        vy = ly;
+      }
+      const s = toSensorCoords(vx, vy);
+      return { x: s.x, y: s.y, vx, vy, px: lx * cw, py: ly * ch, clip: el.parentElement };
+    }
+    const wr = duoWingsEl.getBoundingClientRect();
+    if (!wr.width || !wr.height) return null;
+    vx = Math.max(0, Math.min(1, (ev.clientX - wr.left) / wr.width));
+    vy = Math.max(0, Math.min(1, (ev.clientY - wr.top) / wr.height));
+    const s = toSensorCoords(vx, vy);
+    return { x: s.x, y: s.y, vx, vy, px: Math.max(0, Math.min(cw, ev.offsetX)), py: Math.max(0, Math.min(ch, ev.offsetY)), clip: el.parentElement };
+  }
   const r = canvasEl.getBoundingClientRect();
   if (!r.width || !r.height) return null;
   const vx = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
   const vy = Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height));
   const s = toSensorCoords(vx, vy);
-  return { x: s.x, y: s.y, vx, vy, px: ev.clientX - r.left, py: ev.clientY - r.top };
+  return { x: s.x, y: s.y, vx, vy, px: ev.clientX - r.left, py: ev.clientY - r.top, clip: canvasEl.parentElement };
 }
 
-function showRipple(px, py) {
-  const clip = canvasEl.parentElement;
+function showRipple(px, py, clipEl) {
+  const clip = clipEl || canvasEl.parentElement;
   const el = document.createElement('div');
   el.className = 'ripple';
   el.style.left = px + 'px';
@@ -1990,9 +2310,13 @@ function interpolateSwipe(p1, p2, steps) {
 
 let drag = null;
 let panDrag = null;
+function isScreenSurface(el) {
+  return el === canvasEl || el === wingACanvas || el === wingBCanvas;
+}
+
 bezelWrapEl.addEventListener('pointerdown', (ev) => {
   if (ev.button !== 0) return;
-  const shouldPan = (spacePanKey || ev.target !== canvasEl) && isStageOverflowing();
+  const shouldPan = (spacePanKey || !isScreenSurface(ev.target)) && isStageOverflowing();
   if (!shouldPan) return;
   ev.preventDefault();
   morePopEl.classList.remove('show');
@@ -2020,64 +2344,94 @@ function endPanDrag() {
 bezelWrapEl.addEventListener('pointerup', endPanDrag);
 bezelWrapEl.addEventListener('pointercancel', endPanDrag);
 
-canvasEl.addEventListener('pointerdown', (ev) => {
-  morePopEl.classList.remove('show');
-  closeDevicePopover();
-  if (spacePanKey && isStageOverflowing()) return;
-  if (ev.button !== 0 || !current || !current.active || current.osFamily === 'tvos') return;
-  const pt = normCoords(ev);
-  if (!pt) return;
-  canvasEl.setPointerCapture(ev.pointerId);
-  drag = {
-    startX: ev.clientX,
-    startY: ev.clientY,
-    startedAt: Date.now(),
-    points: [{ x: pt.x, y: pt.y }],
-    lastPx: pt.px,
-    lastPy: pt.py
-  };
-  dragDot.style.left = pt.px + 'px';
-  dragDot.style.top = pt.py + 'px';
-  dragDot.style.display = 'block';
-});
+function bindInteractiveSurface(el, surfaceKind) {
+  el.addEventListener('pointerdown', (ev) => {
+    morePopEl.classList.remove('show');
+    closeDevicePopover();
+    if (spacePanKey && isStageOverflowing()) return;
+    if (ev.button !== 0 || !current || !current.active || current.osFamily === 'tvos') return;
+    const pt = normCoords(ev, el, surfaceKind);
+    if (!pt) return;
+    el.setPointerCapture(ev.pointerId);
+    drag = {
+      el,
+      surfaceKind,
+      startX: ev.clientX,
+      startY: ev.clientY,
+      startedAt: Date.now(),
+      points: [{ x: pt.x, y: pt.y }],
+      lastPx: pt.px,
+      lastPy: pt.py,
+      clip: pt.clip
+    };
+    if (surfaceKind === 'full') {
+      dragDot.style.left = pt.px + 'px';
+      dragDot.style.top = pt.py + 'px';
+      dragDot.style.display = 'block';
+    }
+  });
 
-canvasEl.addEventListener('pointermove', (ev) => {
-  if (!drag) return;
-  const pt = normCoords(ev);
-  if (!pt) return;
-  dragDot.style.left = pt.px + 'px';
-  dragDot.style.top = pt.py + 'px';
-  const last = drag.points[drag.points.length - 1];
-  if (Math.hypot(pt.x - last.x, pt.y - last.y) >= 0.015 && drag.points.length < 24) {
-    drag.points.push({ x: pt.x, y: pt.y });
-  }
-  drag.lastPx = pt.px;
-  drag.lastPy = pt.py;
-});
+  el.addEventListener('pointermove', (ev) => {
+    if (!drag || drag.el !== el) return;
+    const pt = normCoords(ev, el, surfaceKind);
+    if (!pt) return;
+    if (surfaceKind === 'full') {
+      dragDot.style.left = pt.px + 'px';
+      dragDot.style.top = pt.py + 'px';
+    }
+    const last = drag.points[drag.points.length - 1];
+    if (Math.hypot(pt.x - last.x, pt.y - last.y) >= 0.015 && drag.points.length < 24) {
+      drag.points.push({ x: pt.x, y: pt.y });
+    }
+    drag.lastPx = pt.px;
+    drag.lastPy = pt.py;
+  });
 
-function finishDrag(ev) {
-  if (!drag) return;
-  const state = drag;
-  drag = null;
-  dragDot.style.display = 'none';
-  const pt = normCoords(ev);
-  const dist = Math.hypot(ev.clientX - state.startX, ev.clientY - state.startY);
-  if (dist < 8) {
-    const p = pt || { x: state.points[0].x, y: state.points[0].y, px: state.lastPx, py: state.lastPy };
-    showRipple(p.px, p.py);
-    void sendInput({ action: 'tap', x: p.x, y: p.y });
-  } else {
-    const endPt = pt ? { x: pt.x, y: pt.y } : state.points[state.points.length - 1];
-    const pts = state.points.length >= 6 ? [...state.points, endPt] : interpolateSwipe(state.points[0], endPt, 5);
-    const durationMs = Math.max(80, Math.min(700, Date.now() - (state.startedAt || Date.now())));
-    sendCoalescedGesture({ action: 'gesture', points: pts, durationMs });
-  }
+  el.addEventListener('pointerup', (ev) => {
+    if (!drag || drag.el !== el) return;
+    const state = drag;
+    drag = null;
+    dragDot.style.display = 'none';
+    const pt = normCoords(ev, el, surfaceKind);
+    const dist = Math.hypot(ev.clientX - state.startX, ev.clientY - state.startY);
+    if (dist < 8) {
+      const p = pt || { x: state.points[0].x, y: state.points[0].y, px: state.lastPx, py: state.lastPy, clip: state.clip };
+      showRipple(p.px, p.py, p.clip);
+      void sendInput({ action: 'tap', x: p.x, y: p.y });
+    } else {
+      const endPt = pt ? { x: pt.x, y: pt.y } : state.points[state.points.length - 1];
+      const pts = state.points.length >= 6 ? [...state.points, endPt] : interpolateSwipe(state.points[0], endPt, 5);
+      const durationMs = Math.max(80, Math.min(700, Date.now() - (state.startedAt || Date.now())));
+      sendCoalescedGesture({ action: 'gesture', points: pts, durationMs });
+    }
+  });
+
+  el.addEventListener('pointercancel', () => {
+    if (drag && drag.el === el) drag = null;
+    dragDot.style.display = 'none';
+  });
+
+  el.addEventListener('wheel', (ev) => {
+    if (ev.ctrlKey || ev.metaKey) {
+      ev.preventDefault();
+      const now = performance.now();
+      if (now - pinchZoomLock > 110 && Math.abs(ev.deltaY) >= 1) {
+        pinchZoomLock = now;
+        stepZoom(ev.deltaY < 0 ? 1 : -1);
+      }
+      return;
+    }
+    ev.preventDefault();
+    if (!current || !current.active || current.osFamily === 'tvos') return;
+    const pt = normCoords(ev, el, surfaceKind);
+    if (!pt) return;
+    wheelPendingDy += ev.deltaY;
+    wheelAnchor = pt;
+    if (!wheelInFlight && !wheelTimer) {
+      wheelTimer = setTimeout(flushWheel, 35);
+    }
+  }, { passive: false });
 }
-canvasEl.addEventListener('pointerup', finishDrag);
-canvasEl.addEventListener('pointercancel', () => {
-  drag = null;
-  dragDot.style.display = 'none';
-});
 
 let wheelInFlight = false;
 let wheelPendingDy = 0;
@@ -2104,28 +2458,11 @@ function flushWheel() {
     });
 }
 let pinchZoomLock = 0;
-canvasEl.addEventListener('wheel', (ev) => {
-  if (ev.ctrlKey || ev.metaKey) {
-    ev.preventDefault();
-    const now = performance.now();
-    if (now - pinchZoomLock > 110 && Math.abs(ev.deltaY) >= 1) {
-      pinchZoomLock = now;
-      stepZoom(ev.deltaY < 0 ? 1 : -1);
-    }
-    return;
-  }
-  ev.preventDefault();
-  if (!current || !current.active || current.osFamily === 'tvos') return;
-  const pt = normCoords(ev);
-  if (!pt) return;
-  wheelPendingDy += ev.deltaY;
-  wheelAnchor = pt;
-  if (!wheelInFlight && !wheelTimer) {
-    wheelTimer = setTimeout(flushWheel, 35);
-  }
-}, { passive: false });
+bindInteractiveSurface(canvasEl, 'full');
+bindInteractiveSurface(wingACanvas, 'wingA');
+bindInteractiveSurface(wingBCanvas, 'wingB');
 bezelWrapEl.addEventListener('wheel', (ev) => {
-  if (!(ev.ctrlKey || ev.metaKey) || ev.target === canvasEl) return;
+  if (!(ev.ctrlKey || ev.metaKey) || isScreenSurface(ev.target)) return;
   ev.preventDefault();
   const now = performance.now();
   if (now - pinchZoomLock > 110 && Math.abs(ev.deltaY) >= 1) {
@@ -2192,42 +2529,56 @@ for (const btn of document.querySelectorAll('[data-action="rotate"]')) {
   });
 }
 
+async function applyFoldAngle(angle, toastText) {
+  const prevAngle = hingeAngle;
+  foldPendingUntil = Date.now() + 20000;
+  updateHingeUI(angle);
+  if (toastText) toast(toastText);
+  const ok = await sendInput({ action: 'fold', angle });
+  if (!ok) {
+    foldPendingUntil = 0;
+    updateHingeUI(prevAngle);
+    return;
+  }
+  foldPendingUntil = Date.now() + 2500;
+}
+
 for (const btn of duoPoseBtns) {
-  btn.addEventListener('click', async () => {
+  btn.addEventListener('click', () => {
     const angle = Number(btn.getAttribute('data-pose'));
-    updateHingeUI(angle);
-    toast(
-      angle <= 15
-        ? t('preview.poseClosedToast', null, 'Closed (0°)')
-        : angle >= 165
-          ? t('preview.poseOpenToast', null, 'Open (180°)')
-          : t('preview.posePartialToast', { deg: angle }, 'Partially Open (' + angle + '°)')
-    );
-    await sendInput({ action: 'fold', angle });
+    const label = angle <= 15
+      ? t('preview.poseClosedToast', null, 'Closed (0°)')
+      : angle >= 165
+        ? t('preview.poseOpenToast', null, 'Open (180°)')
+        : t('preview.posePartialToast', { deg: angle }, 'Partially Open (' + angle + '°)');
+    void applyFoldAngle(angle, label);
   });
 }
 
 let hingeDebounce = null;
 hingeSliderEl.addEventListener('input', () => {
   const angle = Number(hingeSliderEl.value);
+  foldPendingUntil = Date.now() + 20000;
   updateHingeUI(angle);
   clearTimeout(hingeDebounce);
   hingeDebounce = setTimeout(() => {
-    void sendInput({ action: 'fold', angle });
+    void applyFoldAngle(angle, '');
   }, 140);
 });
 hingeSliderEl.addEventListener('change', () => {
   clearTimeout(hingeDebounce);
   const angle = Number(hingeSliderEl.value);
-  updateHingeUI(angle);
-  toast(t('preview.hingeToast', { deg: angle }, 'Hinge ' + angle + '°'));
-  void sendInput({ action: 'fold', angle });
+  void applyFoldAngle(angle, t('preview.hingeToast', { deg: angle }, 'Hinge ' + angle + '°'));
 });
 
 async function captureScreenshot() {
   if (!canvasEl.width || !canvasEl.height) return;
   flashEl.classList.add('go');
-  requestAnimationFrame(() => flashEl.classList.remove('go'));
+  duoWingsEl.classList.add('flash-go');
+  requestAnimationFrame(() => {
+    flashEl.classList.remove('go');
+    setTimeout(() => duoWingsEl.classList.remove('flash-go'), 120);
+  });
   try {
     const dataUrl = canvasEl.toDataURL('image/png');
     const b64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
@@ -2336,28 +2687,37 @@ function renderDevicePopover() {
   const activeUdid = current && current.active ? current.udid : '';
   const activeName = current && current.active ? current.deviceName : '';
   const checkSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-6.5"/></svg>';
+  const powerSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 2.25v4.75"/><path d="M5.1 4.2a4.75 4.75 0 1 0 5.8 0"/></svg>';
+  const spinSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M13.25 8a5.25 5.25 0 1 1-1.38-3.55"/><path d="M13.25 2.75v2.5h-2.5"/></svg>';
+  const prevScroll = devPopListEl.scrollTop;
   devPopListEl.innerHTML = previewDevices.map((d, idx) => {
     const selected = Boolean((activeUdid && d.udid === activeUdid) || (!activeUdid && activeName && d.name === activeName));
     const live = d.state === 'booted' || d.state === 'connected';
+    const canShutdown = d.kind === 'simulator' && d.state === 'booted';
+    const isShutting = shuttingDownUdid === d.udid;
     const osPrefix = d.platform === 'android' ? 'Android' : d.osFamily === 'tvos' ? 'tvOS' : 'iOS';
     const stateLabel = live
       ? (d.state === 'connected' ? t('dev.connected', null, 'Connected') : t('dev.booted', null, 'Booted'))
       : t('dev.shutdown', null, 'Shutdown');
     const meta = [d.os ? osPrefix + ' ' + d.os : osPrefix, stateLabel].join(' · ');
-    return `<button type="button" class="dev-item${selected ? ' selected' : ''}" role="option" aria-selected="${selected ? 'true' : 'false'}" data-dev-idx="${idx}" ${switchingDevice ? 'disabled' : ''}>
-      <span class="dev-item-left">
-        <span class="dev-item-ico">${deviceIconSvg(d)}</span>
-        <span class="dev-item-text">
-          <span class="dev-item-name">${escHtml(d.name)}</span>
-          <span class="dev-item-meta">${escHtml(meta)}</span>
+    return `<div class="dev-row${selected ? ' selected' : ''}" role="option" aria-selected="${selected ? 'true' : 'false'}">
+      <button type="button" class="dev-item" data-dev-idx="${idx}" ${switchingDevice || isShutting ? 'disabled' : ''}>
+        <span class="dev-item-left">
+          <span class="dev-item-ico">${deviceIconSvg(d)}</span>
+          <span class="dev-item-text">
+            <span class="dev-item-name">${escHtml(d.name)}</span>
+            <span class="dev-item-meta">${escHtml(meta)}</span>
+          </span>
         </span>
-      </span>
-      <span class="dev-item-right">
-        ${live ? '<span class="dev-item-dot" aria-hidden="true"></span>' : ''}
-        ${selected ? '<span class="dev-item-check">' + checkSvg + '</span>' : ''}
-      </span>
-    </button>`;
+        <span class="dev-item-right">
+          ${live ? '<span class="dev-item-dot" aria-hidden="true"></span>' : ''}
+          ${selected ? '<span class="dev-item-check">' + checkSvg + '</span>' : ''}
+        </span>
+      </button>
+      ${canShutdown ? `<button type="button" class="dev-power-btn${isShutting ? ' is-busy' : ''}" data-shutdown-idx="${idx}" title="${escHtml(t('dev.shutdownSimTip', null, 'Shut down simulator'))}" aria-label="${escHtml(t('dev.shutdownSimTip', null, 'Shut down simulator'))}" ${switchingDevice || Boolean(shuttingDownUdid) ? 'disabled' : ''}>${isShutting ? spinSvg : powerSvg}</button>` : ''}
+    </div>`;
   }).join('');
+  if (prevScroll > 0) devPopListEl.scrollTop = prevScroll;
 }
 
 async function loadPreviewDevices(refresh) {
@@ -2380,16 +2740,20 @@ async function loadPreviewDevices(refresh) {
 }
 
 async function switchToDevice(dev) {
-  if (!dev || switchingDevice) return;
+  if (!dev || switchingDevice || shuttingDownUdid) return;
   closeDevicePopover();
-  if (current && current.active && current.udid && current.udid === dev.udid) return;
+  if (current && current.active && hasFrame && current.udid && current.udid === dev.udid) return;
   switchingDevice = true;
+  pendingSwitchUdid = dev.udid;
+  stopHeartbeat();
+  resetDeviceVisualState(dev);
   const booting = dev.state !== 'booted' && dev.state !== 'connected';
-  toast(booting ? t('preview.bootingName', { name: dev.name }, 'Booting ' + dev.name + '…') : t('preview.switchingName', { name: dev.name }, 'Switching to ' + dev.name + '…'));
-  hasFrame = false;
-  lastFrameData = null;
-  zoomMode = 'fit';
-  zoomScale = 1;
+  const statusMsg = booting
+    ? t('preview.bootingName', { name: dev.name }, 'Booting ' + dev.name + '…')
+    : t('preview.switchingName', { name: dev.name }, 'Switching to ' + dev.name + '…');
+  toast(statusMsg);
+  const connSpan = connectingEl.querySelector('span:last-child');
+  if (connSpan) connSpan.textContent = statusMsg;
   syncFrameVisibility();
   titleEl.textContent = dev.name;
   subEl.textContent = booting ? t('preview.booting', null, 'Booting…') : t('preview.switching', null, 'Switching…');
@@ -2398,23 +2762,53 @@ async function switchToDevice(dev) {
   try {
     const payload = { udid: dev.udid, focusPanel: false, syncDestination: true };
     if (previewWorkspaceKey) payload.key = previewWorkspaceKey;
-    const res = await window.orca.plugin.request('preview.open', payload, { timeoutMs: 50000 });
+    const res = await window.orca.plugin.request('preview.open', payload, { timeoutMs: 85000 });
+    switchingDevice = false;
+    pendingSwitchUdid = '';
     if (res && res.attached === false) {
       toast(res.message || t('preview.switchFailed', null, 'Could not switch simulator'));
       await refreshState(false);
     } else {
+      dev.state = dev.kind === 'device' ? 'connected' : 'booted';
       await refreshState(false);
       if (res && res.syncedDestination) {
         toast(t('preview.switchedSynced', { name: dev.name }, 'Switched to ' + dev.name + ' · Run target synced'));
-      } else if (res && res.message && !current?.active) {
-        toast(res.message);
+      } else {
+        toast(t('preview.switched', { name: dev.name }, 'Switched to ' + dev.name));
       }
     }
   } catch (e) {
+    switchingDevice = false;
+    pendingSwitchUdid = '';
     toast((e && e.message) || t('preview.switchFailed', null, 'Switch failed'));
     await refreshState(false);
   } finally {
     switchingDevice = false;
+    pendingSwitchUdid = '';
+  }
+}
+
+async function shutdownDevice(dev) {
+  if (!dev || switchingDevice || shuttingDownUdid) return;
+  shuttingDownUdid = dev.udid;
+  renderDevicePopover();
+  toast(t('dev.shuttingDown', { name: dev.name }, 'Shutting down ' + dev.name + '…'));
+  try {
+    const payload = { udid: dev.udid, platform: dev.platform || 'ios' };
+    if (previewWorkspaceKey) payload.key = previewWorkspaceKey;
+    const res = await window.orca.plugin.request('simulator.shutdown', payload, { timeoutMs: 25000 });
+    if (res && res.ok === false) {
+      toast(res.error || t('dev.shutdownFailed', null, 'Could not shut down simulator'));
+    } else {
+      dev.state = 'shutdown';
+      toast(t('dev.shutDownDone', { name: dev.name }, 'Shut down ' + dev.name));
+      void loadPreviewDevices(true);
+    }
+  } catch (e) {
+    toast((e && e.message) || t('dev.shutdownFailed', null, 'Could not shut down simulator'));
+  } finally {
+    shuttingDownUdid = '';
+    renderDevicePopover();
   }
 }
 
@@ -2436,6 +2830,14 @@ btnDevRefresh.addEventListener('click', (ev) => {
   void loadPreviewDevices(true);
 });
 devPopListEl.addEventListener('click', (ev) => {
+  const powerBtn = ev.target.closest('[data-shutdown-idx]');
+  if (powerBtn) {
+    ev.stopPropagation();
+    const idx = Number(powerBtn.getAttribute('data-shutdown-idx'));
+    const dev = previewDevices[idx];
+    if (dev) void shutdownDevice(dev);
+    return;
+  }
   const btn = ev.target.closest('[data-dev-idx]');
   if (!btn) return;
   const idx = Number(btn.getAttribute('data-dev-idx'));
@@ -2560,6 +2962,7 @@ document.getElementById('btn-unblock').addEventListener('click', () => {
 window.orca.plugin.on('preview.chunk', handlePushedChunk);
 
 window.orca.plugin.on('preview.changed', (s) => {
+  if (switchingDevice) return;
   const sameStream = Boolean(
     s && s.active && streamKey &&
     streamKey === ((s.udid || '') + '|' + (s.deviceName || '') + '|' + (s.platform || '') + '|' + (s.osFamily || '') + '|' + (s.previewUrl || ''))

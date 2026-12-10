@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
 import { installCliSymlink, parseRequest, removeCliSymlink } from '../cli'
 import { REMOTE_BRIDGE_ENABLE_CMD } from '../orca-cli'
+import { isSafeDeviceId } from '../platforms'
 import { workDir } from '../platforms/runner'
 import { BridgeClient } from './bridge-client'
 import { startBridgeServer } from './bridge-server'
@@ -374,6 +375,7 @@ function stubBackend(kind: 'bridge' | 'ssh', probeImpl: () => Promise<void>): Re
     listConfigurations: async () => ['Debug'],
     listDevices: async () => ({ devices: [] }),
     createSimulator: async () => 'UDID',
+    shutdownSimulator: async () => undefined,
     startRun: async () => ({ pid: 1, statusFile: '', logFile: '', outFile: '', followCommand: '' }),
     pollRun: async () => ({ alive: false, rawStatus: '' }),
     stopRun: async () => undefined,
@@ -962,6 +964,120 @@ test('PreviewStreamPump streams H.264 batches for WebCodecs subscribers and fall
       await new Promise((r) => setTimeout(r, 15))
     }
     assert.ok(mjpegHits >= 1)
+    assert.ok(posts.every((p) => p.udid === 'Pixel_9'), 'every pushed chunk should tag its target udid')
+  } finally {
+    pump.close()
+    await new Promise<void>((r) => server.close(() => r()))
+  }
+})
+
+test('isSafeDeviceId, simulator.shutdown validation, and evictPreviewUdid work safely', async () => {
+  assert.equal(isSafeDeviceId('98641B1C-52B9-4D69-96EC-67BC6F420E50'), true)
+  assert.equal(isSafeDeviceId('Medium_Phone_API_35'), true)
+  assert.equal(isSafeDeviceId('emulator-5554'), true)
+  assert.equal(isSafeDeviceId('192.0.2.10:5555'), true)
+  assert.equal(isSafeDeviceId(''), false)
+  assert.equal(isSafeDeviceId('-bad-flag'), false)
+  assert.equal(isSafeDeviceId('id; rm -rf /'), false)
+  assert.equal(isSafeDeviceId('id\nwhoami'), false)
+
+  const prevDisable = process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI
+  process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI = '1'
+  const server = await startBridgeServer({ bind: '127.0.0.1', port: 0, token: 'shutdown-test-tok' })
+  try {
+    const client = new BridgeClient(server.address, 'shutdown-test-tok')
+    const prep = await client.preparePreview({
+      udid: 'SIM-SHUTDOWN-1',
+      workspaceId: 'ws-shutdown',
+      name: 'iPhone 18 Pro',
+      platform: 'ios'
+    })
+    assert.equal(prep.attached, true)
+    const alivePage = await fetch(prep.previewUrl)
+    assert.equal(alivePage.status, 200)
+
+    // Invalid udid / option injection is rejected cleanly before invoking simctl/adb.
+    await assert.rejects(() => client.shutdownSimulator('ios', '-evil'), /Valid platform and udid/)
+    await assert.rejects(() => client.shutdownSimulator('android', 'bad;id'), /Valid platform and udid/)
+
+    // Evicting the UDID immediately invalidates its active preview ticket.
+    server.evictPreviewUdid('SIM-SHUTDOWN-1')
+    const gonePage = await fetch(prep.previewUrl)
+    assert.equal(gonePage.status, 404)
+  } finally {
+    await server.close()
+    if (prevDisable === undefined) delete process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI
+    else process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI = prevDisable
+  }
+})
+
+test('PreviewStreamPump preserves Partially Open (120°) when folding from Closed (0°) across in-flight outer frames', async () => {
+  const makeJpeg = (seed: number) => {
+    const b = Buffer.alloc(140, seed)
+    b[0] = 0xff
+    b[1] = 0xd8
+    b[b.length - 2] = 0xff
+    b[b.length - 1] = 0xd9
+    return b
+  }
+  let streamRes: import('node:http').ServerResponse | null = null
+  const emitPart = (duoInner: 0 | 1, seed: number) => {
+    if (!streamRes) return
+    const jpg = makeJpeg(seed)
+    streamRes.write(
+      `--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpg.length}\r\nX-Scaled: 1\r\nX-Duo-Inner: ${duoInner}\r\n\r\n`
+    )
+    streamRes.write(jpg)
+    streamRes.write('\r\n')
+  }
+  const server = createServer((req, res) => {
+    if (req.url?.startsWith('/preview/duo/stream')) {
+      streamRes = res
+      res.writeHead(200, { 'content-type': 'multipart/x-mixed-replace; boundary=frame' })
+      // Start closed on outer display.
+      emitPart(0, 11)
+      return
+    }
+    if (req.url === '/preview/duo/input' && req.method === 'POST') {
+      req.resume()
+      // Simulate an in-flight outer display frame arriving while fold 120 is running,
+      // followed by the inner display waking up.
+      setTimeout(() => emitPart(0, 12), 15)
+      setTimeout(() => {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ ok: true }))
+        emitPart(1, 13)
+      }, 45)
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const port = (server.address() as { port: number }).port
+  const pump = new PreviewStreamPump({ onChunk: () => undefined })
+  try {
+    pump.setTarget({
+      previewUrl: `http://127.0.0.1:${port}/preview/duo`,
+      hasMjpeg: true,
+      deviceName: 'iPhone Duo',
+      host: 'Local Mac',
+      platform: 'ios',
+      udid: 'DUO-HALF-TEST',
+      workspaceId: 'ws-duo'
+    })
+    pump.subscribe('panel-duo', true, true)
+    // Wait for initial outer frame to sync hingeAngle -> 0 (Closed).
+    for (let i = 0; i < 30 && pump.state().hingeAngle !== 0; i++) {
+      await new Promise((r) => setTimeout(r, 15))
+    }
+    assert.equal(pump.state().hingeAngle, 0)
+
+    const foldRes = await pump.sendInput({ action: 'fold', angle: 120 })
+    assert.equal(foldRes.ok, true)
+    await new Promise((r) => setTimeout(r, 40))
+    // Must stay at 120° (Partially Open), never snapped to 0° then jumped to 180°!
+    assert.equal(pump.state().hingeAngle, 120)
   } finally {
     pump.close()
     await new Promise<void>((r) => server.close(() => r()))

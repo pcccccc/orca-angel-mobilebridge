@@ -23,8 +23,8 @@ export type AdaptiveTierSpec = {
 }
 
 const ADAPTIVE_TIERS: readonly AdaptiveTierSpec[] = [
-  // Tier 0 (LAN / fast Wi-Fi): 640p motion (~38 KB, ~45fps cap packed in micro-batches) + native Full Retina settle sharpen.
-  { tier: 0, scalePreset: 'auto', minIntervalMs: 22, allowRawSharpen: true },
+  // Tier 0 (LAN / fast Wi-Fi): 640p motion (~38 KB, ~60fps cap packed in micro-batches) + native Full Retina settle sharpen.
+  { tier: 0, scalePreset: 'auto', minIntervalMs: 16, allowRawSharpen: true },
   // Tier 1 (moderate WAN / VPN / 5G): 560p motion (~28 KB, ~20fps cap), skip 500 KB raw sharpen bursts.
   { tier: 1, scalePreset: 'fast', minIntervalMs: 50, allowRawSharpen: false },
   // Tier 2 (congested WAN / cellular / DERP relay): 420p motion (~15 KB, ~9.5fps cap, ~1.1 Mbps).

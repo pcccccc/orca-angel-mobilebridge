@@ -110,6 +110,11 @@ declare module 'orca' {
       input: { baseUdid: string; osFamily?: AppleOsFamily }
       output: { state: MobileBridgeState; device: Device }
     }
+    /** Shuts down a booted iOS/tvOS simulator or Android emulator on the local or remote host. */
+    'simulator.shutdown': {
+      input: { udid: string; platform: 'ios' | 'android'; key?: string }
+      output: { ok: boolean; error?: string }
+    }
   }
   interface PluginPanelEvents {
     /** Posted after the focused workspace, its config or its run changes. */

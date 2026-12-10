@@ -58,6 +58,7 @@ export interface RemoteBackend {
   listConfigurations(platform: Platform, project: string, target?: string): Promise<string[]>
   listDevices(): Promise<{ devices: Device[]; error?: string }>
   createSimulator(name: string, base: Device): Promise<string>
+  shutdownSimulator(platform: Platform, udid: string): Promise<void>
   startRun(request: RemoteRunStartRequest): Promise<RemoteRunStartResult>
   pollRun(params: {
     pid?: number

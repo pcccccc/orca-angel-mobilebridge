@@ -368,6 +368,7 @@ let lastNatW = 0;
 let lastNatH = 0;
 let appearance = 'light';
 let hingeAngle = 180;
+let foldPendingUntil = 0;
 let toastTimer = null;
 
 function toast(msg) {
@@ -448,7 +449,7 @@ function applyRotationLayout() {
   lastNatH = nh;
   const canRotate = !CFG.isAndroid && !CFG.isTv;
   const isDuoInner = Boolean(CFG.isFoldable && Math.max(nw, nh) >= 2400);
-  if (CFG.isFoldable && img.naturalWidth) {
+  if (CFG.isFoldable && img.naturalWidth && Date.now() >= foldPendingUntil) {
     if (!isDuoInner && hingeAngle > 15) updateHingeUI(0);
     else if (isDuoInner && hingeAngle <= 15) updateHingeUI(180);
   }
@@ -619,21 +620,33 @@ function updateHingeUI(deg) {
   foldCreaseEl.classList.toggle('show', Boolean(CFG.isFoldable && hingeAngle > 15 && hingeAngle < 165));
   document.getElementById('frame').classList.toggle('duo-closed', Boolean(CFG.isFoldable && hingeAngle <= 15));
 }
+async function applyFoldAngle(deg, label) {
+  const prev = hingeAngle;
+  foldPendingUntil = Date.now() + 20000;
+  updateHingeUI(deg);
+  if (label) toast(label);
+  const ok = await sendInput({ action: 'fold', angle: deg });
+  if (!ok) {
+    foldPendingUntil = 0;
+    updateHingeUI(prev);
+    return;
+  }
+  foldPendingUntil = Date.now() + 2500;
+}
 for (const b of duoPoseBtns) {
-  b.addEventListener('click', async () => {
+  b.addEventListener('click', () => {
     const deg = Number(b.getAttribute('data-pose'));
-    updateHingeUI(deg);
-    toast(deg <= 15 ? 'Closed (0°)' : deg >= 165 ? 'Open (180°)' : 'Partially Open (' + deg + '°)');
-    await sendInput({ action: 'fold', angle: deg });
+    void applyFoldAngle(deg, deg <= 15 ? 'Closed (0°)' : deg >= 165 ? 'Open (180°)' : 'Partially Open (' + deg + '°)');
   });
 }
 if (hingeSlider) {
-  hingeSlider.addEventListener('input', () => updateHingeUI(Number(hingeSlider.value)));
-  hingeSlider.addEventListener('change', async () => {
+  hingeSlider.addEventListener('input', () => {
+    foldPendingUntil = Date.now() + 20000;
+    updateHingeUI(Number(hingeSlider.value));
+  });
+  hingeSlider.addEventListener('change', () => {
     const deg = Number(hingeSlider.value);
-    updateHingeUI(deg);
-    toast('Hinge ' + deg + '°');
-    await sendInput({ action: 'fold', angle: deg });
+    void applyFoldAngle(deg, 'Hinge ' + deg + '°');
   });
 }
 

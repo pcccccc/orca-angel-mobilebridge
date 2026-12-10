@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, relative } from 'node:path'
 import { exec } from '../exec'
+import { resolveOrcaBinary } from '../orca-cli'
 import type { Destination, Device, ProjectRef } from '../types'
 import {
   adbTransport,
@@ -146,6 +147,47 @@ export async function listAndroidDevices(): Promise<{ devices: Device[]; error?:
     devices.push({ platform: 'android', kind: 'simulator', udid: avd, name: avd.replace(/_/g, ' '), state: 'shutdown', os: api ? `API ${api}` : '' })
   }
   return { devices }
+}
+
+async function findRunningEmulatorSerials(avdOrSerial: string): Promise<string[]> {
+  const out = await adb(['devices', '-l'], 6_000).catch(() => '')
+  const matches: string[] = []
+  for (const entry of parseAdbDevices(out)) {
+    if (!entry.serial.startsWith('emulator-')) continue
+    if (entry.serial === avdOrSerial) {
+      matches.push(entry.serial)
+      continue
+    }
+    if (entry.state === 'device') {
+      const avd = (await adb(['-s', entry.serial, 'emu', 'avd', 'name'], 3_000).catch(() => '')).split('\n')[0]?.trim()
+      if (avd === avdOrSerial) matches.push(entry.serial)
+    }
+  }
+  return matches
+}
+
+/** Stops any attached Orca helper and shuts down a running Android emulator cleanly. */
+export async function shutdownAndroidEmulator(avdOrSerial: string): Promise<void> {
+  if (!avdOrSerial || avdOrSerial.length > 128 || avdOrSerial.startsWith('-') || !/^[A-Za-z0-9._:@-]+$/.test(avdOrSerial)) {
+    throw new Error('Invalid Android emulator identifier')
+  }
+  if (process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI !== '1') {
+    await exec(resolveOrcaBinary(), ['emulator', 'shutdown', '--device', avdOrSerial, '--json'], {
+      timeoutMs: 15_000
+    }).catch(() => undefined)
+  }
+  if (!existsSync(adbPath())) return
+  const serials = await findRunningEmulatorSerials(avdOrSerial)
+  for (const serial of serials) {
+    await adb(['-s', serial, 'emu', 'kill'], 10_000).catch(() => undefined)
+  }
+  if (serials.length > 0) {
+    for (let i = 0; i < 16; i++) {
+      await new Promise((r) => setTimeout(r, 250))
+      const still = await findRunningEmulatorSerials(avdOrSerial)
+      if (still.length === 0) break
+    }
+  }
 }
 
 export type AndroidRunRequest = {

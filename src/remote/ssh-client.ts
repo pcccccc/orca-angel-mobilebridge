@@ -404,6 +404,46 @@ fi
     return udid
   }
 
+  async shutdownSimulator(platform: Platform, udid: string): Promise<void> {
+    if (!udid || udid.length > 128 || udid.startsWith('-') || !/^[A-Za-z0-9._:@-]+$/.test(udid)) {
+      throw new Error('Invalid simulator identifier')
+    }
+    const qUdid = shellQuote(udid)
+    if (platform === 'android') {
+      const script = `
+ORCA_BIN="$(command -v orca 2>/dev/null || true)"
+[ -z "$ORCA_BIN" ] && [ -x "/Applications/Orca.app/Contents/Resources/bin/orca" ] && ORCA_BIN="/Applications/Orca.app/Contents/Resources/bin/orca"
+[ -n "$ORCA_BIN" ] && "$ORCA_BIN" emulator shutdown --device ${qUdid} --json >/dev/null 2>&1 || true
+SDK="\${ANDROID_HOME:-\${ANDROID_SDK_ROOT:-}}"
+[ -z "$SDK" ] && [ -d "$HOME/Library/Android/sdk" ] && SDK="$HOME/Library/Android/sdk"
+[ -z "$SDK" ] && [ -d "$HOME/Android/Sdk" ] && SDK="$HOME/Android/Sdk"
+ADB="$SDK/platform-tools/adb"
+[ ! -x "$ADB" ] && command -v adb >/dev/null 2>&1 && ADB="$(command -v adb)"
+if [ -x "$ADB" ]; then
+  for s in $("$ADB" devices 2>/dev/null | awk '/^emulator-/ { print $1 }'); do
+    if [ "$s" = ${qUdid} ] || [ "$("$ADB" -s "$s" emu avd name 2>/dev/null | head -1 | tr -d '\\r')" = ${qUdid} ]; then
+      "$ADB" -s "$s" emu kill >/dev/null 2>&1 || true
+    fi
+  done
+fi
+`
+      await this.runRemote(script, 20_000)
+      return
+    }
+    const script = `
+ORCA_BIN="$(command -v orca 2>/dev/null || true)"
+[ -z "$ORCA_BIN" ] && [ -x "/Applications/Orca.app/Contents/Resources/bin/orca" ] && ORCA_BIN="/Applications/Orca.app/Contents/Resources/bin/orca"
+[ -n "$ORCA_BIN" ] && "$ORCA_BIN" emulator shutdown --device ${qUdid} --json >/dev/null 2>&1 || true
+OUT=$(xcrun simctl shutdown ${qUdid} 2>&1) || {
+  case "$OUT" in
+    *"current state: Shutdown"*|*"already"*shutdown*) exit 0 ;;
+    *) printf '%s\\n' "$OUT" >&2; exit 1 ;;
+  esac
+}
+`
+    await this.runRemote(script, 20_000)
+  }
+
   async startRun(request: RemoteRunStartRequest): Promise<RemoteRunStartResult> {
     const hash = createHash('sha1').update(request.workspacePath).digest('hex').slice(0, 12)
     const isAndroid = request.platform === 'android'

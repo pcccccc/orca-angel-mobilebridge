@@ -29,10 +29,12 @@ import {
   defaultDestination,
   defaultTarget,
   findProjects,
+  isSafeDeviceId,
   listConfigurations,
   listDevices,
   listTargets,
   platformOf,
+  shutdownSimulator,
   startRun,
   summarizeCrashFile
 } from './platforms'
@@ -276,6 +278,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   let lastPreview: { workspace: WorkspaceInfo; dest: Destination } | null = null
+  let lastDeviceHostWorkspace: WorkspaceInfo | null = null
   let warmedPreviewRunId = ''
   let renewingPreview: Promise<void> | null = null
   const previewPump = new PreviewStreamPump({
@@ -1464,7 +1467,6 @@ export default function activate(orca: OrcaWorkerApi): void {
         ? await remoteManager.resolve(env).catch(() => null)
         : await ensureLocalPreviewBackend().catch(() => null))
     if (backend?.preparePreview) {
-      lastPreview = { workspace, dest }
       const prep = await backend.preparePreview({
         udid: dest.udid,
         workspaceId: workspace.id,
@@ -1472,6 +1474,13 @@ export default function activate(orca: OrcaWorkerApi): void {
         platform: dest.platform,
         ...(dest.osFamily ? { osFamily: dest.osFamily } : {})
       })
+      if (!prep.attached && !prep.hasMjpeg && !prep.hasH264) {
+        return {
+          attached: false,
+          message: prep.message || `Could not attach ${dest.name}`
+        }
+      }
+      lastPreview = { workspace, dest }
       const nextState = previewPump.setTarget({
         previewUrl: prep.previewUrl,
         hasMjpeg: prep.hasMjpeg,
@@ -1561,6 +1570,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     let workspace: WorkspaceInfo | undefined = runKey ? runWorkspaces.get(runKey) : undefined
     if (!workspace && runKey && lastPreview && keyOf(lastPreview.workspace) === runKey) {
       workspace = lastPreview.workspace
+    }
+    if (!workspace && runKey && lastDeviceHostWorkspace && keyOf(lastDeviceHostWorkspace) === runKey) {
+      workspace = lastDeviceHostWorkspace
     }
     if (!workspace && runKey) {
       const currentFocused = await ensureFocused()
@@ -1991,6 +2003,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (!targetWs) targetWs = currentFocused
       }
     }
+    if (targetWs) lastDeviceHostWorkspace = targetWs
     const { devices, error } = await devicesFor(targetWs)
     const previewable = devices
       .filter((d) => supportsEmulatorPreview(d))
@@ -2156,6 +2169,44 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     await writeConfig(key, { destination: pickDestination(device) })
     return { state: await publish(), device }
+  })
+
+  orca.panels.handle('simulator.shutdown', async ({ udid, platform, key }) => {
+    if (!isSafeDeviceId(udid) || (platform !== 'ios' && platform !== 'android')) {
+      return { ok: false, error: 'Invalid simulator identifier' }
+    }
+    let workspace: WorkspaceInfo | null = null
+    if (key) {
+      workspace = runWorkspaces.get(key) ?? null
+      if (!workspace && lastPreview && keyOf(lastPreview.workspace) === key) workspace = lastPreview.workspace
+      if (!workspace && lastDeviceHostWorkspace && keyOf(lastDeviceHostWorkspace) === key) {
+        workspace = lastDeviceHostWorkspace
+      }
+    }
+    if (!workspace) {
+      workspace = focused ?? (await ensureFocused().catch(() => null))
+    }
+    const activePreviewUdid = previewPump.state().udid
+    if (activePreviewUdid === udid || lastPreview?.dest.udid === udid) {
+      // Clear lastPreview BEFORE stopping the pump so `onExpired` never reboots the simulator we are shutting down.
+      lastPreview = null
+      const nextPreviewState = previewPump.setTarget(null)
+      orca.panels.post('preview.changed', toJson(nextPreviewState))
+    }
+    try {
+      if (workspace?.environment) {
+        const backend = await remoteManager.resolve(workspace.environment)
+        await backend.shutdownSimulator(platform, udid)
+      } else {
+        localPreviewHandle?.evictPreviewUdid(udid)
+        bridgeHandle?.evictPreviewUdid(udid)
+        await shutdownSimulator(platform, udid)
+      }
+      await publish()
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, error: (e as Error).message || 'Could not shut down simulator' }
+    }
   })
 
   // ── The `mobilebridge` command ─────────────────────────────────────────────────────────────────

@@ -507,10 +507,23 @@
     box-shadow: inset 0 0 0 0.5px var(--line), inset 0 0.5px 0 rgba(255, 255, 255, 0.06);
     display: flex; flex-direction: column; gap: 2px;
   }
+  .list-row-wrap {
+    display: flex; align-items: center; gap: 2px; border-radius: 8px; padding-right: 4px;
+    transition-property: background-color; transition-duration: 110ms; transition-timing-function: ease-out;
+  }
+  .list-row-wrap:hover { background: var(--surface-hover); }
+  .list-row-wrap.selected { background: var(--surface-active); }
+  .list-row-wrap.selected .list-row-desc { color: var(--ink-2); }
+  .list-row-wrap.is-unavailable .icon-tile,
+  .list-row-wrap.is-unavailable .list-row-title { opacity: 0.54; }
+  .list-row-wrap.is-unavailable .list-row-desc:not(.is-warn) { opacity: 0.65; }
+  .list-row-wrap.is-unavailable .list-row-desc.is-warn { color: var(--warn); opacity: 0.92; }
   .list-row {
-    width: 100%; justify-content: space-between; align-items: center;
+    width: 100%; flex: 1; min-width: 0; justify-content: space-between; align-items: center;
     padding: 7px 9px; border-radius: 8px; text-align: left;
   }
+  .list-row-wrap .list-row:hover { background: transparent; }
+  .list-row-wrap .list-row:active { transform: none; }
   .list-row:hover { background: var(--surface-hover); }
   .list-row.selected { background: var(--surface-active); }
   .list-row.selected .list-row-desc { color: var(--ink-2); }
@@ -518,6 +531,14 @@
   .list-row.is-unavailable .list-row-title { opacity: 0.54; }
   .list-row.is-unavailable .list-row-desc:not(.is-warn) { opacity: 0.65; }
   .list-row.is-unavailable .list-row-desc.is-warn { color: var(--warn); opacity: 0.92; }
+  .sim-power-btn {
+    width: 24px; height: 24px; padding: 0; border-radius: 6px; flex-shrink: 0;
+    color: var(--ink-3); opacity: 0.72;
+  }
+  .sim-power-btn svg { width: 13px; height: 13px; }
+  .sim-power-btn:hover:not(:disabled) { background: var(--danger-tint); color: var(--danger); opacity: 1; }
+  .sim-power-btn.is-busy { opacity: 0.85; color: var(--ink-2); }
+  .sim-power-btn.is-busy svg { animation: spin 700ms linear infinite; }
   .list-row-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
   .list-row-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
   .list-row-title { font-size: 12.5px; font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -794,6 +815,8 @@ let state = null;
 let view = 'main'; // 'main' | 'bridge'
 let devices = null;
 let devicesError = null;
+let lastDevicesSig = '';
+let shuttingDownUdid = null;
 let schemes = null;
 let appSchemes = [];
 let configurations = null;
@@ -914,6 +937,7 @@ const ICO = {
   eye: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M1.75 8s2.25-4 6.25-4 6.25 4 6.25 4-2.25 4-6.25 4-6.25-4-6.25-4Z"/><circle cx="8" cy="8" r="1.75"/></svg>',
   eyeOff: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M2.25 2.25 13.75 13.75"/><path d="M6.6 4.16A6.4 6.4 0 0 1 8 4c4 0 6.25 4 6.25 4a11 11 0 0 1-2.1 2.6"/><path d="M9.4 11.84A6.4 6.4 0 0 1 8 12c-4 0-6.25-4-6.25-4a11 11 0 0 1 2.4-2.85"/></svg>',
   dots: '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.15"/><circle cx="8" cy="8" r="1.15"/><circle cx="12.5" cy="8" r="1.15"/></svg>',
+  power: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 2.25v4.75"/><path d="M5.1 4.2a4.75 4.75 0 1 0 5.8 0"/></svg>',
   bridge: '<svg class="bridge-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M2.25 10.5c1.3-3.2 3.3-4.75 5.75-4.75s4.45 1.55 5.75 4.75"/><path d="M2 10.5h12"/><path d="M5 10.5v2.25M11 10.5v2.25"/></svg>'
 };
 
@@ -1081,14 +1105,22 @@ async function guarded(label, fn) {
 }
 
 function receiveState(next) {
+  const prevDestUdid = state && state.config && state.config.destination && state.config.destination.udid;
   state = next;
   const hk = (next.workspace && next.workspace.environment && next.workspace.environment.id) || 'local';
   if (hk !== hostKey) {
     hostKey = hk;
     devices = null;
+    lastDevicesSig = '';
     remoteManualOpen = false;
     pickerOpen = false;
     void loadDevices();
+  } else {
+    const nextDestUdid = next.config && next.config.destination && next.config.destination.udid;
+    if (nextDestUdid && nextDestUdid !== prevDestUdid && devices) {
+      const hit = devices.find((d) => d.udid === nextDestUdid);
+      if (!hit || hit.state !== 'booted') void loadDevices();
+    }
   }
   const project = next.config && next.config.project;
   const sk = project ? hk + ':' + project : undefined;
@@ -1111,17 +1143,30 @@ async function loadDevices(manual) {
     devicesLoading = true;
     render();
   }
+  let changed = Boolean(manual);
   try {
     const res = await window.orca.plugin.request('devices.list', {}, { timeoutMs: 20000 });
-    devices = (res && res.devices) || [];
-    devicesError = (res && res.error) || null;
+    const nextDevices = (res && res.devices) || [];
+    const nextErr = (res && res.error) || null;
+    const sig = JSON.stringify([nextDevices, nextErr]);
+    if (sig !== lastDevicesSig || devices === null) {
+      lastDevicesSig = sig;
+      devices = nextDevices;
+      devicesError = nextErr;
+      changed = true;
+    }
   } catch (e) {
     devices = [];
     devicesError = (e && e.message) || String(e);
+    lastDevicesSig = '';
+    changed = true;
   } finally {
-    devicesLoading = false;
+    if (devicesLoading) {
+      devicesLoading = false;
+      changed = true;
+    }
   }
-  render();
+  if (changed) render();
 }
 
 async function loadSchemes(refresh) {
@@ -1154,10 +1199,35 @@ async function openPreviewFor(udid, key) {
     const payload = {};
     if (udid) payload.udid = udid;
     if (key) payload.key = key;
-    const res = await window.orca.plugin.request('preview.open', payload, { timeoutMs: 60000 });
+    const res = await window.orca.plugin.request('preview.open', payload, { timeoutMs: 85000 });
     previewLink = (res && res.previewUrl) || null;
     if (res && !res.attached && res.message) previewNotice = res.message;
+    else if (res && res.attached) void loadDevices();
   });
+}
+
+async function shutdownSim(udid, platform) {
+  if (!udid || shuttingDownUdid) return;
+  shuttingDownUdid = udid;
+  errorMsg = null;
+  render();
+  try {
+    const res = await window.orca.plugin.request('simulator.shutdown', { udid, platform }, { timeoutMs: 25000 });
+    if (res && res.ok === false) {
+      errorMsg = res.error || t('dev.shutdownFailed', null, 'Could not shut down simulator');
+    } else {
+      if (devices) {
+        devices = devices.map((d) => (d.udid === udid ? { ...d, state: 'shutdown' } : d));
+        lastDevicesSig = '';
+      }
+      await loadDevices();
+    }
+  } catch (e) {
+    errorMsg = (e && e.message) || t('dev.shutdownFailed', null, 'Could not shut down simulator');
+  } finally {
+    shuttingDownUdid = null;
+    render();
+  }
 }
 
 function renderAvatar(iconDataUri, fallbackSvg, alt, small) {
@@ -1691,20 +1761,25 @@ function renderDevicePopover(s) {
             const liveDot = d.state === 'booted' || d.state === 'connected';
             const unavail = d.kind === 'device' && d.state === 'unavailable';
             const warnReason = unavail && d.unavailableReason && d.unavailableReason !== 'Offline';
+            const canShutdown = d.kind === 'simulator' && d.state === 'booted';
+            const isShutting = shuttingDownUdid === d.udid;
             return `
-              <button type="button" class="list-row${sel ? ' selected' : ''}${unavail ? ' is-unavailable' : ''}" data-act="pick-device" data-udid="${esc(d.udid)}" ${busy || (unavail && !sel) ? 'disabled' : ''}>
-                <span class="list-row-left">
-                  <span class="icon-tile sm">${deviceSvg(d.name, d.platform, d.osFamily, d.deviceType)}</span>
-                  <span class="list-row-text">
-                    <span class="list-row-title">${esc(d.name)}</span>
-                    <span class="list-row-desc${warnReason ? ' is-warn' : ''}">${esc(deviceSubline(d))}</span>
+              <div class="list-row-wrap${sel ? ' selected' : ''}${unavail ? ' is-unavailable' : ''}">
+                <button type="button" class="list-row" data-act="pick-device" data-udid="${esc(d.udid)}" ${busy || isShutting || (unavail && !sel) ? 'disabled' : ''}>
+                  <span class="list-row-left">
+                    <span class="icon-tile sm">${deviceSvg(d.name, d.platform, d.osFamily, d.deviceType)}</span>
+                    <span class="list-row-text">
+                      <span class="list-row-title">${esc(d.name)}</span>
+                      <span class="list-row-desc${warnReason ? ' is-warn' : ''}">${esc(deviceSubline(d))}</span>
+                    </span>
                   </span>
-                </span>
-                <span class="list-row-right">
-                  ${liveDot ? '<span class="status-dot running"></span>' : ''}
-                  ${sel ? ICO.check : ''}
-                </span>
-              </button>
+                  <span class="list-row-right">
+                    ${liveDot ? '<span class="status-dot running"></span>' : ''}
+                    ${sel ? ICO.check : ''}
+                  </span>
+                </button>
+                ${canShutdown ? `<button type="button" class="sim-power-btn${isShutting ? ' is-busy' : ''}" data-act="shutdown-sim" data-udid="${esc(d.udid)}" data-platform="${esc(d.platform)}" title="${esc(t('dev.shutdownSimTip', null, 'Shut down simulator'))}" aria-label="${esc(t('dev.shutdownSimTip', null, 'Shut down simulator'))}" ${busy || Boolean(shuttingDownUdid) ? 'disabled' : ''}>${isShutting ? ICO.refresh : ICO.power}</button>` : ''}
+              </div>
             `;
           }).join('')}
         </div>
@@ -2147,6 +2222,10 @@ function render() {
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 28;
     scrollState.set(k, { atBottom, top: el.scrollTop });
   }
+  const devListEl = root.querySelector('.device-pop-list');
+  const devListScrollTop = devListEl ? devListEl.scrollTop : 0;
+  const targetListEl = root.querySelector('.target-menu-list');
+  const targetListScrollTop = targetListEl ? targetListEl.scrollTop : 0;
   root.innerHTML = chunks.join('');
   for (const el of root.querySelectorAll('[data-live-log]')) {
     const k = el.getAttribute('data-live-log');
@@ -2154,6 +2233,10 @@ function render() {
     if (!prev || prev.atBottom) el.scrollTop = el.scrollHeight;
     else el.scrollTop = prev.top;
   }
+  const nextDevList = root.querySelector('.device-pop-list');
+  if (nextDevList && devListScrollTop > 0) nextDevList.scrollTop = devListScrollTop;
+  const nextTargetList = root.querySelector('.target-menu-list');
+  if (nextTargetList && targetListScrollTop > 0) nextTargetList.scrollTop = targetListScrollTop;
 }
 
 // ── Event Delegation ──────────────────────────────────────────────────────────────────────────
@@ -2351,6 +2434,11 @@ root.addEventListener('click', (ev) => {
       if (d.osFamily) dest.osFamily = d.osFamily;
       void updateConfig('destination', { destination: dest });
     }
+  } else if (act === 'shutdown-sim') {
+    ev.stopPropagation();
+    const udid = btn.getAttribute('data-udid');
+    const platform = btn.getAttribute('data-platform') || 'ios';
+    if (udid) void shutdownSim(udid, platform);
   } else if (act === 'create-wt-sim') {
     ev.stopPropagation();
     const platform = platformOf(state);

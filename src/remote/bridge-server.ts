@@ -18,9 +18,11 @@ import { exec } from '../exec'
 import { resolveOrcaBinary, worktreeSelector } from '../orca-cli'
 import {
   findProjects,
+  isSafeDeviceId,
   listConfigurations,
   listDevices,
   listTargets,
+  shutdownSimulator,
   startRun,
   summarizeCrashFile
 } from '../platforms'
@@ -51,6 +53,7 @@ export type BridgeServerHandle = {
   readonly bind: string
   readonly port: number
   readonly address: string
+  evictPreviewUdid(udid: string): void
   close(): Promise<void>
 }
 
@@ -196,7 +199,7 @@ async function attachLocalEmulatorStream(
     const { stdout } = await exec(
       orcaBin,
       ['emulator', 'attach', udid, '--worktree', worktreeSelector(workspaceId), '--json'],
-      { timeoutMs: 40_000 }
+      { timeoutMs: 75_000 }
     )
     const start = stdout.indexOf('{')
     if (start >= 0) {
@@ -263,6 +266,30 @@ async function resolveAndroidSerial(udidOrAvd: string): Promise<string> {
   return udidOrAvd
 }
 
+async function isAndroidDeviceOnline(udidOrAvd: string): Promise<boolean> {
+  const adb = join(sdkDir(), 'platform-tools/adb')
+  if (!existsSync(adb)) return false
+  try {
+    const { stdout } = await exec(adb, ['devices'], { timeoutMs: 5_000 })
+    const emulators: string[] = []
+    for (const line of stdout.split('\n')) {
+      const m = /^(\S+)\s+device\b/.exec(line.trim())
+      if (!m) continue
+      if (m[1] === udidOrAvd) return true
+      if (m[1]!.startsWith('emulator-')) emulators.push(m[1]!)
+    }
+    for (const serial of emulators) {
+      const { stdout: avdOut } = await exec(adb, ['-s', serial, 'emu', 'avd', 'name'], { timeoutMs: 3_000 }).catch(
+        () => ({ stdout: '' })
+      )
+      if (avdOut.trim().split('\n')[0]?.trim() === udidOrAvd) return true
+    }
+  } catch {
+    // Ignore adb probe failure.
+  }
+  return false
+}
+
 async function androidScreenSize(serial: string): Promise<{ width: number; height: number } | null> {
   const adb = join(sdkDir(), 'platform-tools/adb')
   if (!existsSync(adb)) return null
@@ -314,6 +341,11 @@ class AndroidShellInputPool {
 
   invalidateSize(serial: string): void {
     this.sizes.delete(serial)
+  }
+
+  evict(serialOrAvd: string): void {
+    this.drop(serialOrAvd)
+    this.sizes.delete(serialOrAvd)
   }
 
   private async sizeFor(serial: string): Promise<{ width: number; height: number } | null> {
@@ -584,7 +616,9 @@ async function dispatchPreviewInput(session: PreviewSession, body: Record<string
     const rawAngle = Number(body.angle)
     if (!Number.isFinite(rawAngle)) throw Object.assign(new Error('Invalid fold angle'), { status: 400 })
     const deg = Math.round(Math.max(0, Math.min(180, rawAngle)))
-    await runOrca(['emulator', 'exec', '--command', `fold ${deg}`, ...scope])
+    if (process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI !== '1') {
+      await runOrcaEmulatorCmd(orcaBin, ['emulator', 'exec', '--command', `fold ${deg}`, ...scope], 18_000)
+    }
     return
   }
   if (action === 'appearance') {
@@ -676,9 +710,18 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
     }
   }
 
+  function evictPreviewUdid(udid: string): void {
+    for (const [ticket, s] of previewSessions) {
+      if (s.udid === udid) previewSessions.delete(ticket)
+    }
+    orientationByUdid.delete(udid)
+    androidShellInput.evict(udid)
+  }
+
   function findOrCreateSession(
     req: RemotePreviewRequest,
-    streamUrl: string | undefined
+    streamUrl: string | undefined,
+    attachedOk: boolean
   ): PreviewSession {
     pruneSessions()
     for (const existing of previewSessions.values()) {
@@ -686,6 +729,7 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
         existing.createdAt = Date.now()
         if (req.name) existing.name = req.name
         if (streamUrl) existing.streamUrl = streamUrl
+        else if (!attachedOk) existing.streamUrl = undefined
         return existing
       }
     }
@@ -731,6 +775,20 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
         const base = params.base as Device
         if (!name || !base) throw Object.assign(new Error('name and base are required'), { status: 400 })
         return { udid: await createSimulator(name, base) }
+      }
+      case 'simulator.shutdown': {
+        const udid = String(params.udid ?? '')
+        const platform = params.platform === 'android' ? 'android' : params.platform === 'ios' ? 'ios' : null
+        if (!platform || !isSafeDeviceId(udid)) {
+          throw Object.assign(new Error('Valid platform and udid are required'), { status: 400 })
+        }
+        if (platform === 'android') {
+          const serial = await resolveAndroidSerial(udid).catch(() => udid)
+          if (serial && serial !== udid) androidShellInput.evict(serial)
+        }
+        evictPreviewUdid(udid)
+        await shutdownSimulator(platform, udid)
+        return { ok: true }
       }
       case 'run.start': {
         const req = params as unknown as RemoteRunStartRequest
@@ -850,22 +908,28 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
         }
         const attached = await attachLocalEmulatorStream(req.udid, req.workspaceId)
         const httpStreamUrl = isHttpStreamUrl(attached.streamUrl) ? attached.streamUrl : undefined
-        const session = findOrCreateSession(req, httpStreamUrl)
-        const orientation = await detectIosSimulatorOrientation(session, orientationByUdid.get(session.udid))
+        const androidReady =
+          req.platform === 'android' && (attached.attached || (await isAndroidDeviceOnline(req.udid)))
+        const isAttached = attached.attached || Boolean(httpStreamUrl) || androidReady
+        const session = findOrCreateSession(req, httpStreamUrl, isAttached)
+        const orientation = isAttached
+          ? await detectIosSimulatorOrientation(session, orientationByUdid.get(session.udid))
+          : undefined
         if (orientation) orientationByUdid.set(session.udid, orientation)
-        const androidMjpeg = session.platform === 'android' && process.platform === 'darwin'
+        const androidMjpeg = androidReady && session.platform === 'android' && process.platform === 'darwin'
         const androidH264 =
+          androidReady &&
           session.platform === 'android' &&
           process.env.ANGEL_MOBILEBRIDGE_DISABLE_H264 !== '1' &&
           existsSync(join(sdkDir(), 'platform-tools/adb'))
         return {
-          attached: attached.attached || Boolean(session.streamUrl),
+          attached: isAttached,
           ticket: session.ticket,
           previewPath: `/preview/${session.ticket}`,
           hasMjpeg: isHttpStreamUrl(session.streamUrl) || androidMjpeg,
           ...(androidH264 ? { hasH264: true } : {}),
           ...(orientation ? { orientation } : {}),
-          ...(attached.message && !session.streamUrl ? { message: attached.message } : {})
+          ...(attached.message && !isAttached ? { message: attached.message } : {})
         }
       }
       default:
@@ -1171,8 +1235,17 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
     scaler.setQuality(quality)
     activeScalers.add(scaler)
     const adaptive = quality === 'auto' ? new AdaptiveStreamController() : null
+    const loopback = isLoopback(bind)
     const minIntervalMs = () =>
-      adaptive ? adaptive.spec().minIntervalMs : quality === 'full' ? 0 : quality === 'fast' ? 22 : 33
+      loopback
+        ? 0
+        : adaptive
+          ? adaptive.spec().minIntervalMs
+          : quality === 'full'
+            ? 0
+            : quality === 'fast'
+              ? 16
+              : 25
 
     let buf: Buffer = Buffer.alloc(0)
     let lastRaw: Buffer | null = null
@@ -1260,6 +1333,7 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
       }
       const next = pendingRaw
       pendingRaw = null
+      lastEmitAt = Date.now()
       emitFrame(next)
     }
 
@@ -1487,6 +1561,7 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
     bind,
     port: actualPort,
     address,
+    evictPreviewUdid,
     close(): Promise<void> {
       for (const up of activeUpstreams) up.destroy()
       activeUpstreams.clear()

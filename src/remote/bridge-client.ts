@@ -90,6 +90,10 @@ export class BridgeClient implements RemoteBackend {
     return (await this.rpc<{ udid: string }>('simulator.create', { name, base }, 30_000)).udid
   }
 
+  async shutdownSimulator(platform: Platform, udid: string): Promise<void> {
+    await this.rpc('simulator.shutdown', { platform, udid }, 25_000)
+  }
+
   startRun(request: RemoteRunStartRequest): Promise<RemoteRunStartResult> {
     return this.rpc<RemoteRunStartResult>('run.start', request as unknown as Record<string, unknown>, 30_000)
   }
@@ -126,7 +130,7 @@ export class BridgeClient implements RemoteBackend {
     }>(
       'preview.prepare',
       request as unknown as Record<string, unknown>,
-      45_000
+      80_000
     )
     return {
       attached: res.attached,

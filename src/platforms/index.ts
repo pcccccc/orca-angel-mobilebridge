@@ -8,10 +8,18 @@ import {
   listAppModules,
   listModules,
   listVariants,
+  shutdownAndroidEmulator,
   startAndroidRun
 } from './android'
 import { preferredAndroidDestination, preferredModule, summarizeAndroidCrash } from './android-parse'
-import { findProjects as findIosProjects, listDevices as listIosDevices, listDiskSchemes, listSchemes, startRun as startIosRun } from './ios'
+import {
+  findProjects as findIosProjects,
+  listDevices as listIosDevices,
+  listDiskSchemes,
+  listSchemes,
+  shutdownIosSimulator,
+  startRun as startIosRun
+} from './ios'
 import { inferAppleOsFamily, preferredDestination as preferredIosDestination, preferredScheme, summarizeCrash } from './ios-parse'
 import { findAppIcon } from './app-icon'
 
@@ -171,6 +179,21 @@ export function startRun(request: StartRequest, outFile: string): Promise<number
     },
     outFile
   )
+}
+
+/** Validates a simulator UDID or Android AVD/serial against option injection and shell metacharacters. */
+export function isSafeDeviceId(udid: string | undefined): udid is string {
+  return Boolean(udid && udid.length <= 128 && !udid.startsWith('-') && /^[A-Za-z0-9._:@-]+$/.test(udid))
+}
+
+/** Shuts down a booted iOS/tvOS simulator or Android emulator. */
+export async function shutdownSimulator(platform: Platform, udid: string): Promise<void> {
+  if (!isSafeDeviceId(udid)) throw new Error('Invalid simulator identifier')
+  if (platform === 'android') {
+    await shutdownAndroidEmulator(udid)
+    return
+  }
+  await shutdownIosSimulator(udid)
 }
 
 /** A crash report's title and summary: an iOS `.ips`, or Android's crash buffer (`.txt`). */
