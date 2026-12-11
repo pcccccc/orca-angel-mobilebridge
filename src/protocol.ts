@@ -40,13 +40,23 @@ declare module 'orca' {
     }
     /** Attaches the current (or requested) simulator/emulator/Android device and opens the live preview panel. */
     'preview.open': {
-      input: { udid?: string; key?: string; focusPanel?: boolean; syncDestination?: boolean }
+      input: { udid?: string; key?: string; envId?: string; focusPanel?: boolean; syncDestination?: boolean }
       output: { attached: boolean; previewUrl?: string; message?: string; syncedDestination?: boolean }
     }
-    /** Lists previewable simulators/emulators for the active preview (or focused) host. */
+    /** Lists previewable simulators/emulators for the selected (or active preview / focused) host. */
     'preview.devices': {
-      input: { refresh?: boolean }
-      output: { devices: Device[]; host?: string; activeUdid?: string; workspaceKey?: string; error?: string }
+      input: { refresh?: boolean; envId?: string }
+      output: {
+        devices: Device[]
+        host?: string
+        isRemote?: boolean
+        selectedHostId?: string
+        activeHostId?: string
+        hosts?: Array<{ id: string; name: string; isRemote: boolean }>
+        activeUdid?: string
+        workspaceKey?: string
+        error?: string
+      }
     }
     /** Current Device Preview panel state (active device, host, mode). */
     'preview.state': { output: PreviewPanelState }
@@ -112,7 +122,7 @@ declare module 'orca' {
     }
     /** Shuts down a booted iOS/tvOS simulator or Android emulator on the local or remote host. */
     'simulator.shutdown': {
-      input: { udid: string; platform: 'ios' | 'android'; key?: string }
+      input: { udid: string; platform: 'ios' | 'android'; key?: string; envId?: string }
       output: { ok: boolean; error?: string }
     }
     /** Sends Hot Reload (`SIGUSR1`) or Hot Restart (`SIGUSR2`) to a running Flutter debug app. */

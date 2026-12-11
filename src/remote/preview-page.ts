@@ -30,15 +30,13 @@ export function renderPreviewHtml(opts: PreviewPageOptions): string {
   const isTv = opts.osFamily === 'tvos'
   const isFoldable = !isAndroid && !isTv && /\bduo\b|\bfold\b/i.test(opts.name)
   const isTablet = !isTv && (/\bipad\b/i.test(opts.name) || (isAndroid && /\btablet\b|\bpad\b/i.test(opts.name)))
-  const framePad = isTv ? '6px 6px 12px' : isAndroid && !isTablet ? '6px' : '8px'
-  const frameRad = isTv ? '14px' : isTablet ? '20px' : isAndroid ? '22px' : '26px'
-  const clipRad = isTv ? '8px' : isTablet ? '12px' : isAndroid ? '16px' : '18px'
   const basePath = `/preview/${encodeURIComponent(opts.ticket)}`
   const configJson = JSON.stringify({
     basePath,
     hasMjpeg: opts.hasMjpeg,
     isAndroid,
     isTv,
+    isTablet,
     isFoldable,
     name: opts.name
   }).replace(/</g, '\\u003c')
@@ -52,7 +50,7 @@ export function renderPreviewHtml(opts: PreviewPageOptions): string {
 <style>
   :root {
     color-scheme: dark;
-    --dh-stage: #1e1e1e;
+    --dh-stage: #262626;
     --dh-pill-bg: rgba(58, 58, 60, 0.78);
     --dh-pill-hover: rgba(255, 255, 255, 0.12);
     --dh-pill-active-bg: rgba(255, 255, 255, 0.16);
@@ -67,9 +65,11 @@ export function renderPreviewHtml(opts: PreviewPageOptions): string {
     --dh-ok: #30d158;
     --dh-warn: #ff9f0a;
     --dh-err: #ff453a;
-    --dh-bezel-bg: linear-gradient(160deg, #2b2b2e 0%, #171719 52%, #111113 100%);
-    --dh-screen-outline: rgba(255, 255, 255, 0.09);
-    --dh-bezel-shadow: 0 24px 60px rgba(0, 0, 0, 0.58), 0 4px 14px rgba(0, 0, 0, 0.32);
+    --dh-bezel-bg: #000000;
+    --dh-screen-outline: rgba(255, 255, 255, 0.10);
+    --dh-bezel-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 12px 24px -4px rgba(0, 0, 0, 0.38), 0 4px 8px -2px rgba(0, 0, 0, 0.22);
+    --dh-hw-btn-bg: rgba(0, 0, 0, 0.82);
+    --dh-hw-btn-ring: inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
     --dh-tip-bg: rgba(28, 28, 30, 0.95);
   }
   * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
@@ -154,17 +154,42 @@ export function renderPreviewHtml(opts: PreviewPageOptions): string {
   .bezel-wrap { flex: 1; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; position: relative; }
   .frame {
     position: relative; display: flex; align-items: center; justify-content: center;
-    padding: ${framePad}; border-radius: ${frameRad};
-    background: ${isTv ? 'linear-gradient(180deg, #27272a 0%, #141416 100%)' : 'var(--dh-bezel-bg)'};
-    box-shadow: 0 0 0 1px rgba(255,255,255,0.12), inset 0 1px 0 rgba(255,255,255,0.12), var(--dh-bezel-shadow);
+    padding: 0 var(--hw-outset-x, 0px);
     flex-shrink: 0;
   }
-  .frame.duo-closed { border-radius: 7px 26px 26px 7px; }
+  .frame.landscape { padding: var(--hw-outset-y, 0px) 0; }
+  .frame.duo-closed:not(.landscape) { padding: 0 var(--hw-outset-x, 0px) 0 0; }
+  .frame-shell {
+    position: relative; display: flex; align-items: center; justify-content: center;
+    padding: var(--bezel, 9px); border-radius: var(--outer-r, 50px);
+    background: var(--dh-bezel-bg); box-shadow: var(--dh-bezel-shadow);
+    overflow: hidden; flex-shrink: 0;
+  }
+  .frame.tv .frame-shell { padding: var(--bezel, 8px) var(--bezel, 8px) 12px; border-radius: 14px; }
+  .frame.duo-closed .frame-shell { border-radius: var(--spine-outer-r, 10px) var(--outer-r, 50px) var(--outer-r, 50px) var(--spine-outer-r, 10px); }
   .screen-clip {
-    position: relative; border-radius: ${clipRad}; overflow: hidden; background: #000;
+    position: relative; border-radius: var(--inner-r, 41px); overflow: hidden; background: #000;
     display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 1px var(--dh-screen-outline);
   }
-  .frame.duo-closed .screen-clip { border-radius: 3px 18px 18px 3px; }
+  .frame.tv .screen-clip { border-radius: 8px; }
+  .frame.duo-closed .screen-clip { border-radius: var(--spine-inner-r, 4px) var(--inner-r, 41px) var(--inner-r, 41px) var(--spine-inner-r, 4px); }
+  .hw-btn { position: absolute; pointer-events: none; display: none; background: var(--dh-hw-btn-bg); box-shadow: var(--dh-hw-btn-ring); }
+  .frame.has-hw-buttons .hw-btn { display: block; }
+  .frame.duo-closed .hw-action, .frame.duo-closed .hw-vol-up, .frame.duo-closed .hw-vol-down { display: none; }
+  .frame:not(.landscape) .hw-action, .frame:not(.landscape) .hw-vol-up, .frame:not(.landscape) .hw-vol-down {
+    left: var(--hw-inset, 0px); width: var(--hw-thick, 4px); border-radius: 2px 0 0 2px;
+  }
+  .frame:not(.landscape) .hw-action { top: 16%; height: var(--hw-action-len, 24px); }
+  .frame:not(.landscape) .hw-vol-up { top: 24%; height: var(--hw-vol-len, 48px); }
+  .frame:not(.landscape) .hw-vol-down { top: 33%; height: var(--hw-vol-len, 48px); }
+  .frame:not(.landscape) .hw-power { right: var(--hw-inset, 0px); top: 24%; width: var(--hw-thick, 4px); height: var(--hw-power-len, 58px); border-radius: 0 2px 2px 0; }
+  .frame.landscape .hw-action, .frame.landscape .hw-vol-up, .frame.landscape .hw-vol-down {
+    top: var(--hw-inset, 0px); height: var(--hw-thick, 4px); border-radius: 2px 2px 0 0;
+  }
+  .frame.landscape .hw-action { left: 16%; width: var(--hw-action-len, 24px); }
+  .frame.landscape .hw-vol-up { left: 24%; width: var(--hw-vol-len, 48px); }
+  .frame.landscape .hw-vol-down { left: 33%; width: var(--hw-vol-len, 48px); }
+  .frame.landscape .hw-power { bottom: var(--hw-inset, 0px); left: 24%; height: var(--hw-thick, 4px); width: var(--hw-power-len, 58px); border-radius: 0 0 2px 2px; }
   #screen { display: block; cursor: ${isTv ? 'default' : 'pointer'}; touch-action: none; -webkit-user-drag: none; outline: none; }
   #fold-crease {
     position: absolute; pointer-events: none; opacity: 0; transition: opacity 220ms ease;
@@ -290,10 +315,16 @@ export function renderPreviewHtml(opts: PreviewPageOptions): string {
   <main class="stage">
     <div id="toast" class="toast"></div>
     <div class="bezel-wrap" id="bezel-wrap">
-      <div class="frame" id="frame">
-        <div class="screen-clip" id="clip">
-          <img id="screen" alt="${escapeHtml(opts.name)} screen" draggable="false" tabindex="-1" />
-          <div id="fold-crease"></div>
+      <div class="frame${isTv ? ' tv' : ''}" id="frame">
+        <span class="hw-btn hw-action" aria-hidden="true"></span>
+        <span class="hw-btn hw-vol-up" aria-hidden="true"></span>
+        <span class="hw-btn hw-vol-down" aria-hidden="true"></span>
+        <span class="hw-btn hw-power" aria-hidden="true"></span>
+        <div class="frame-shell">
+          <div class="screen-clip" id="clip">
+            <img id="screen" alt="${escapeHtml(opts.name)} screen" draggable="false" tabindex="-1" />
+            <div id="fold-crease"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -470,6 +501,37 @@ async function sendInput(payload, opts) {
   }
 }
 
+const frameEl = document.getElementById('frame');
+
+function clampNum(v, min, max) { return Math.min(max, Math.max(min, v)); }
+
+function resolveFrameKind(w, h, isDuoInner) {
+  if (CFG.isTv) return 'tv';
+  if (CFG.isFoldable && hingeAngle <= 15) return 'phone';
+  if (CFG.isFoldable && isDuoInner) return 'tablet';
+  if (CFG.isTablet) return 'tablet';
+  if (/\\biphone\\b/i.test(CFG.name || '')) return 'phone';
+  const ratio = w > 0 && h > 0 ? w / h : 9 / 19;
+  return ratio > 0.62 && ratio < 1.62 ? 'tablet' : 'phone';
+}
+
+function measureChrome(w, h, kind) {
+  const shortSide = Math.min(w, h);
+  if (kind === 'tv') return { bezel: clampNum(shortSide * 0.016, 6, 12), hardwareOutset: 0, sideButtonThickness: 0, outerRadius: 14, innerRadius: 8 };
+  if (kind === 'tablet') {
+    const bezel = clampNum(shortSide * 0.026, 8, 22);
+    const outerRadius = clampNum(shortSide * 0.065, 24, 56);
+    const innerRadius = clampNum(outerRadius - bezel * 0.7, 18, 48);
+    return { bezel, hardwareOutset: 0, sideButtonThickness: 0, outerRadius, innerRadius };
+  }
+  const bezel = clampNum(shortSide * 0.021, 7, 15);
+  const hardwareOutset = clampNum(shortSide * 0.012, 3, 7);
+  const sideButtonThickness = clampNum(shortSide * 0.01, 3, 6);
+  const outerRadius = clampNum(shortSide * 0.135, 44, 92);
+  const innerRadius = clampNum(outerRadius - bezel, 34, 82);
+  return { bezel, hardwareOutset, sideButtonThickness, outerRadius, innerRadius };
+}
+
 function applyRotationLayout() {
   const nw = img.naturalWidth || 390;
   const nh = img.naturalHeight || 844;
@@ -495,11 +557,44 @@ function applyRotationLayout() {
   const swap = totalDeg === 90 || totalDeg === 270;
   const targetW = swap ? nh : nw;
   const targetH = swap ? nw : nh;
-  const maxW = Math.max(180, bezelWrap.clientWidth - (CFG.isTv ? 16 : 20));
-  const maxH = Math.max(160, bezelWrap.clientHeight - (CFG.isTv ? 22 : 20));
-  const scale = Math.min(maxW / targetW, maxH / targetH);
+  const kind = resolveFrameKind(targetW, targetH, isDuoInner);
+  const isLandscape = targetW > targetH;
+  const paneW = Math.max(120, bezelWrap.clientWidth - 16);
+  const paneH = Math.max(120, bezelWrap.clientHeight - 16);
+  let scale = Math.min(paneW / targetW, paneH / targetH);
+  for (let i = 0; i < 4; i++) {
+    const ch = measureChrome(targetW * scale, targetH * scale, kind);
+    const extraX = ch.bezel * 2 + (!isLandscape ? ch.hardwareOutset * 2 : 0) + 1;
+    const extraY = ch.bezel * 2 + (isLandscape ? ch.hardwareOutset * 2 : 0) + (kind === 'tv' ? 6 : 0) + 1;
+    scale = Math.min(Math.max(1, paneW - extraX) / targetW, Math.max(1, paneH - extraY) / targetH);
+  }
   const dispW = Math.max(1, Math.floor(targetW * scale));
   const dispH = Math.max(1, Math.floor(targetH * scale));
+  const ch = measureChrome(dispW, dispH, kind);
+  const isDuoClosed = Boolean(CFG.isFoldable && hingeAngle <= 15);
+  const shortSide = Math.min(dispW, dispH);
+  const shellW = dispW + ch.bezel * 2;
+  const shellH = dispH + ch.bezel * 2;
+  const outerR = isDuoClosed ? clampNum(shortSide * 0.095, 30, 52) : ch.outerRadius;
+  const innerR = isDuoClosed ? clampNum(outerR - ch.bezel, 22, 42) : ch.innerRadius;
+  const spineOuter = clampNum(outerR * 0.18, 6, 10);
+  const spineInner = Math.max(3, spineOuter - ch.bezel * 0.65);
+
+  frameEl.classList.toggle('has-hw-buttons', kind === 'phone');
+  frameEl.classList.toggle('landscape', kind === 'phone' && isLandscape);
+  frameEl.style.setProperty('--bezel', ch.bezel.toFixed(2) + 'px');
+  frameEl.style.setProperty('--outer-r', outerR.toFixed(2) + 'px');
+  frameEl.style.setProperty('--inner-r', innerR.toFixed(2) + 'px');
+  frameEl.style.setProperty('--spine-outer-r', spineOuter.toFixed(2) + 'px');
+  frameEl.style.setProperty('--spine-inner-r', spineInner.toFixed(2) + 'px');
+  frameEl.style.setProperty('--hw-outset-x', (!isLandscape ? ch.hardwareOutset : 0).toFixed(2) + 'px');
+  frameEl.style.setProperty('--hw-outset-y', (isLandscape ? ch.hardwareOutset : 0).toFixed(2) + 'px');
+  frameEl.style.setProperty('--hw-inset', Math.max(0, ch.hardwareOutset - ch.sideButtonThickness).toFixed(2) + 'px');
+  frameEl.style.setProperty('--hw-thick', ch.sideButtonThickness.toFixed(2) + 'px');
+  const btnAxis = isLandscape ? shellW : shellH;
+  frameEl.style.setProperty('--hw-action-len', clampNum(btnAxis * 0.04, 18, 34).toFixed(2) + 'px');
+  frameEl.style.setProperty('--hw-vol-len', clampNum(btnAxis * 0.08, 34, 64).toFixed(2) + 'px');
+  frameEl.style.setProperty('--hw-power-len', clampNum(btnAxis * 0.095, 42, 76).toFixed(2) + 'px');
 
   clip.style.width = dispW + 'px';
   clip.style.height = dispH + 'px';
@@ -650,17 +745,19 @@ function updateHingeUI(deg) {
     b.classList.toggle('pose-active', (p === 0 && hingeAngle <= 15) || (p === 120 && hingeAngle > 15 && hingeAngle < 165) || (p === 180 && hingeAngle >= 165));
   }
   foldCreaseEl.classList.toggle('show', Boolean(CFG.isFoldable && hingeAngle > 15 && hingeAngle < 165));
-  document.getElementById('frame').classList.toggle('duo-closed', Boolean(CFG.isFoldable && hingeAngle <= 15));
+  frameEl.classList.toggle('duo-closed', Boolean(CFG.isFoldable && hingeAngle <= 15));
 }
 async function applyFoldAngle(deg, label) {
   const prev = hingeAngle;
   foldPendingUntil = Date.now() + 20000;
   updateHingeUI(deg);
+  applyRotationLayout();
   if (label) toast(label);
   const ok = await sendInput({ action: 'fold', angle: deg });
   if (!ok) {
     foldPendingUntil = 0;
     updateHingeUI(prev);
+    applyRotationLayout();
     return;
   }
   foldPendingUntil = Date.now() + 2500;

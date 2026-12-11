@@ -1603,14 +1603,43 @@ export default function activate(orca: OrcaWorkerApi): void {
     return autoAttachInFlight
   }
 
+  async function resolvePreviewWorkspaceForEnv(envId?: string): Promise<WorkspaceInfo | null> {
+    if (!envId) return null
+    if (envId === 'local') {
+      const currentFocused = await ensureFocused().catch(() => null)
+      if (currentFocused && !currentFocused.environment) return currentFocused
+      if (lastPreview?.workspace && !lastPreview.workspace.environment) return lastPreview.workspace
+      for (const ws of runWorkspaces.values()) {
+        if (!ws.environment) return ws
+      }
+      return { id: 'local:preview', path: '', name: 'Local Mac' }
+    }
+    const currentFocused = await ensureFocused().catch(() => null)
+    if (currentFocused?.environment?.id === envId) return currentFocused
+    if (lastPreview?.workspace.environment?.id === envId) return lastPreview.workspace
+    for (const ws of runWorkspaces.values()) {
+      if (ws.environment?.id === envId) return ws
+    }
+    const envs = await listEnvironments(false).catch(() => [])
+    const matched = envs.find((e) => e.id === envId)
+    if (!matched) return null
+    return { id: `remote:${matched.id}`, path: '', name: matched.name, environment: matched }
+  }
+
   async function openPreview(
     udid?: string,
     runKey?: string,
     focusPanel = true,
-    syncDestination = false
+    syncDestination = false,
+    envId?: string
   ): Promise<{ attached: boolean; previewUrl?: string; message?: string; syncedDestination?: boolean }> {
     await restoreRunsReady.catch(() => undefined)
-    let workspace: WorkspaceInfo | undefined = runKey ? runWorkspaces.get(runKey) : undefined
+    let workspace: WorkspaceInfo | undefined = envId
+      ? (await resolvePreviewWorkspaceForEnv(envId)) ?? undefined
+      : undefined
+    if (!workspace && runKey) {
+      workspace = runWorkspaces.get(runKey)
+    }
     if (!workspace && runKey && lastPreview && keyOf(lastPreview.workspace) === runKey) {
       workspace = lastPreview.workspace
     }
@@ -2031,13 +2060,17 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('preview.open', async (input) =>
-    openPreview(input?.udid, input?.key, input?.focusPanel ?? true, Boolean(input?.syncDestination))
+    openPreview(input?.udid, input?.key, input?.focusPanel ?? true, Boolean(input?.syncDestination), input?.envId)
   )
-  orca.panels.handle('preview.devices', async () => {
+  orca.panels.handle('preview.devices', async (input) => {
     await restoreRunsReady.catch(() => undefined)
     const activeState = previewPump.state()
-    let targetWs: WorkspaceInfo | null =
-      activeState.active && lastPreview?.workspace ? lastPreview.workspace : null
+    let targetWs: WorkspaceInfo | null = input?.envId
+      ? await resolvePreviewWorkspaceForEnv(input.envId)
+      : null
+    if (!targetWs) {
+      targetWs = activeState.active && lastPreview?.workspace ? lastPreview.workspace : null
+    }
     if (!targetWs) {
       const currentFocused = await ensureFocused()
       if (currentFocused.environment || focusedProjects.length > 0) {
@@ -2056,12 +2089,38 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     if (targetWs) lastDeviceHostWorkspace = targetWs
-    const { devices, error } = await devicesFor(targetWs)
+    const [{ devices, error }, paired] = await Promise.all([
+      devicesFor(targetWs),
+      pairedHostsInfo(Boolean(input?.refresh)).catch(() => [] as PairedHostInfo[])
+    ])
+    const selectedHostId = targetWs?.environment?.id ?? 'local'
+    const activeHostId = activeState.active ? (lastPreview?.workspace.environment?.id ?? 'local') : undefined
+    const hostMap = new Map<string, { id: string; name: string; isRemote: boolean }>()
+    hostMap.set('local', { id: 'local', name: 'Local Mac', isRemote: false })
+    for (const h of paired) {
+      if (h.configured || h.id === selectedHostId || h.id === activeHostId) {
+        hostMap.set(h.id, { id: h.id, name: h.name, isRemote: true })
+      }
+    }
+    if (targetWs?.environment && !hostMap.has(targetWs.environment.id)) {
+      hostMap.set(targetWs.environment.id, {
+        id: targetWs.environment.id,
+        name: targetWs.environment.name,
+        isRemote: true
+      })
+    }
+    if (lastPreview?.workspace.environment && !hostMap.has(lastPreview.workspace.environment.id)) {
+      hostMap.set(lastPreview.workspace.environment.id, {
+        id: lastPreview.workspace.environment.id,
+        name: lastPreview.workspace.environment.name,
+        isRemote: true
+      })
+    }
     const previewable = devices
       .filter((d) => supportsEmulatorPreview(d))
       .sort((a, b) => {
         const rank = (d: Device) => {
-          if (activeState.udid && d.udid === activeState.udid) return 0
+          if (activeState.udid && activeHostId === selectedHostId && d.udid === activeState.udid) return 0
           if (d.state === 'booted' || d.state === 'connected') return 1
           return 2
         }
@@ -2072,6 +2131,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     return toJson({
       devices: previewable,
       host: targetWs?.environment?.name ?? 'Local Mac',
+      isRemote: Boolean(targetWs?.environment),
+      selectedHostId,
+      ...(activeHostId ? { activeHostId } : {}),
+      hosts: Array.from(hostMap.values()),
       ...(activeState.udid ? { activeUdid: activeState.udid } : {}),
       ...(targetWs ? { workspaceKey: keyOf(targetWs) } : {}),
       ...(error ? { error } : {})
@@ -2223,12 +2286,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { state: await publish(), device }
   })
 
-  orca.panels.handle('simulator.shutdown', async ({ udid, platform, key }) => {
+  orca.panels.handle('simulator.shutdown', async ({ udid, platform, key, envId }) => {
     if (!isSafeDeviceId(udid) || (platform !== 'ios' && platform !== 'android')) {
       return { ok: false, error: 'Invalid simulator identifier' }
     }
-    let workspace: WorkspaceInfo | null = null
-    if (key) {
+    let workspace: WorkspaceInfo | null = envId
+      ? await resolvePreviewWorkspaceForEnv(envId)
+      : null
+    if (!workspace && key) {
       workspace = runWorkspaces.get(key) ?? null
       if (!workspace && lastPreview && keyOf(lastPreview.workspace) === key) workspace = lastPreview.workspace
       if (!workspace && lastDeviceHostWorkspace && keyOf(lastDeviceHostWorkspace) === key) {
@@ -2238,8 +2303,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!workspace) {
       workspace = focused ?? (await ensureFocused().catch(() => null))
     }
+    const targetHostId = workspace?.environment?.id ?? 'local'
+    const activePreviewHostId = lastPreview?.workspace.environment?.id ?? 'local'
     const activePreviewUdid = previewPump.state().udid
-    if (activePreviewUdid === udid || lastPreview?.dest.udid === udid) {
+    if (activePreviewHostId === targetHostId && (activePreviewUdid === udid || lastPreview?.dest.udid === udid)) {
       // Clear lastPreview BEFORE stopping the pump so `onExpired` never reboots the simulator we are shutting down.
       lastPreview = null
       const nextPreviewState = previewPump.setTarget(null)

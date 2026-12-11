@@ -5,9 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>Device Preview</title>
 <style>
-  /* 1:1 Apple Xcode 27.2 Device Hub visual tokens */
+  /* Official Orca emulator stage & frame tokens + Xcode Device Hub glass controls */
   :root {
-    --dh-stage: var(--orca-bg, #161618);
+    color-scheme: dark;
+    --dh-stage: var(--orca-muted, #262626);
     --dh-pill-bg: rgba(58, 58, 60, 0.78);
     --dh-pill-hover: rgba(255, 255, 255, 0.12);
     --dh-pill-active-bg: rgba(255, 255, 255, 0.16);
@@ -18,17 +19,24 @@
     --dh-divider: rgba(255, 255, 255, 0.22);
     --dh-text: #f2f2f7;
     --dh-muted: #8e8e93;
+    --dh-row-hover: rgba(255, 255, 255, 0.065);
+    --dh-row-selected: rgba(255, 255, 255, 0.115);
+    --dh-row-selected-ring: rgba(255, 255, 255, 0.08);
+    --dh-meta-selected: rgba(242, 242, 247, 0.72);
     --dh-accent: #0a84ff;
     --dh-ok: #30d158;
     --dh-warn: #ff9f0a;
     --dh-err: #ff453a;
-    --dh-bezel-bg: linear-gradient(160deg, #2b2b2e 0%, #171719 52%, #111113 100%);
-    --dh-screen-outline: rgba(255, 255, 255, 0.09);
-    --dh-bezel-shadow: 0 24px 60px rgba(0, 0, 0, 0.58), 0 4px 14px rgba(0, 0, 0, 0.32);
+    --dh-bezel-bg: #000000;
+    --dh-screen-outline: rgba(255, 255, 255, 0.10);
+    --dh-bezel-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 12px 24px -4px rgba(0, 0, 0, 0.38), 0 4px 8px -2px rgba(0, 0, 0, 0.22);
+    --dh-hw-btn-bg: rgba(0, 0, 0, 0.82);
+    --dh-hw-btn-ring: inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
     --dh-tip-bg: rgba(28, 28, 30, 0.95);
   }
   html.light {
-    --dh-stage: var(--orca-bg, #f6f6f8);
+    color-scheme: light;
+    --dh-stage: var(--orca-muted, #f5f5f5);
     --dh-pill-bg: rgba(255, 255, 255, 0.84);
     --dh-pill-hover: rgba(0, 0, 0, 0.07);
     --dh-pill-active-bg: rgba(0, 0, 0, 0.10);
@@ -39,14 +47,27 @@
     --dh-divider: rgba(0, 0, 0, 0.16);
     --dh-text: #1c1c1e;
     --dh-muted: #6e6e73;
+    --dh-row-hover: rgba(0, 0, 0, 0.045);
+    --dh-row-selected: rgba(0, 0, 0, 0.08);
+    --dh-row-selected-ring: rgba(0, 0, 0, 0.07);
+    --dh-meta-selected: rgba(28, 28, 30, 0.68);
     --dh-accent: #007aff;
-    --dh-bezel-bg: linear-gradient(160deg, #2e2e32 0%, #19191c 55%, #121214 100%);
-    --dh-screen-outline: rgba(0, 0, 0, 0.10);
-    --dh-bezel-shadow: 0 20px 44px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.10);
+    --dh-bezel-bg: #000000;
+    --dh-screen-outline: rgba(255, 255, 255, 0.10);
+    --dh-bezel-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25), 0 10px 15px -3px rgba(0, 0, 0, 0.16), 0 4px 6px -4px rgba(0, 0, 0, 0.10);
+    --dh-hw-btn-bg: rgba(0, 0, 0, 0.80);
+    --dh-hw-btn-ring: none;
     --dh-tip-bg: rgba(28, 28, 30, 0.92);
   }
 
   * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-radius: 99px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.28); }
+  html.light ::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, 0.16); }
+  html.light ::-webkit-scrollbar-thumb:hover { background: rgba(0, 0, 0, 0.28); }
+  ::-webkit-scrollbar-corner { background: transparent; }
   html, body {
     margin: 0; padding: 0; height: 100%; width: 100%;
     background: var(--dh-stage); color: var(--dh-text);
@@ -90,9 +111,41 @@
   .device-trigger:hover .device-chev,
   .device-trigger.open .device-chev { color: var(--dh-text); }
   .device-trigger.open .device-chev { transform: rotate(180deg); }
+  .sub-row {
+    display: flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0;
+  }
+  .host-badge {
+    display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
+    max-width: 156px; padding: 1px 6px; border-radius: 999px;
+    font-size: 10px; font-weight: 600; line-height: 1.45; letter-spacing: 0.01em;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    border: none;
+    box-shadow: inset 0 0 0 0.5px transparent;
+  }
+  .host-badge.hidden { display: none; }
+  .host-badge.local {
+    background: rgba(48, 209, 88, 0.10);
+    box-shadow: inset 0 0 0 0.5px rgba(48, 209, 88, 0.22);
+    color: #6fda84;
+  }
+  .host-badge.remote {
+    background: rgba(10, 132, 255, 0.12);
+    box-shadow: inset 0 0 0 0.5px rgba(10, 132, 255, 0.24);
+    color: #7cc4ff;
+  }
+  html.light .host-badge.local {
+    background: rgba(36, 138, 61, 0.08);
+    box-shadow: inset 0 0 0 0.5px rgba(36, 138, 61, 0.20);
+    color: #1f7a36;
+  }
+  html.light .host-badge.remote {
+    background: rgba(0, 122, 255, 0.09);
+    box-shadow: inset 0 0 0 0.5px rgba(0, 122, 255, 0.22);
+    color: #0066cc;
+  }
   .sub {
     font-size: 11px; color: var(--dh-muted); font-variant-numeric: tabular-nums;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
   }
 
   .top-pills { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
@@ -180,7 +233,7 @@
   /* ── Simulator Switcher Glass Popover (1:1 Device Hub material, concentric 14px - 6px = 8px) ─ */
   .device-pop {
     display: none; flex-direction: column; gap: 4px;
-    position: absolute; top: 52px; left: 14px; width: min(272px, calc(100vw - 28px));
+    position: absolute; top: calc(100% + 2px); left: 14px; width: min(296px, calc(100vw - 24px));
     padding: 6px; border-radius: 14px;
     background: var(--dh-popover-bg);
     backdrop-filter: blur(26px) saturate(180%);
@@ -202,9 +255,103 @@
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     padding: 2px 4px 3px 8px;
   }
+  .dev-pop-head-left {
+    display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 1;
+  }
   .dev-pop-title {
     font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
     color: var(--dh-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .dev-host-tabs {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px;
+    padding: 2px; border-radius: 8px;
+    background: rgba(0, 0, 0, 0.22);
+    border: none;
+    box-shadow: inset 0 0 0 0.5px var(--dh-pill-border);
+  }
+  html.light .dev-host-tabs {
+    background: rgba(0, 0, 0, 0.055);
+  }
+  .dev-host-tabs.hidden { display: none; }
+  .dev-host-tab {
+    width: 100%; min-width: 0; height: 26px; padding: 0 8px; border-radius: 6px;
+    justify-content: center;
+    font-size: 11px; font-weight: 500; color: var(--dh-muted); gap: 5px;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  .dev-host-tab span:last-child {
+    overflow: hidden; text-overflow: ellipsis; min-width: 0;
+  }
+  .dev-host-tab:hover { background: rgba(255, 255, 255, 0.05); color: var(--dh-text); }
+  html.light .dev-host-tab:hover { background: rgba(0, 0, 0, 0.04); }
+  .dev-host-tab.active,
+  .dev-host-tab.active.local,
+  .dev-host-tab.active.remote {
+    background: rgba(255, 255, 255, 0.13);
+    color: var(--dh-text);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24), inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
+  }
+  html.light .dev-host-tab.active,
+  html.light .dev-host-tab.active.local,
+  html.light .dev-host-tab.active.remote {
+    background: #ffffff;
+    color: var(--dh-text);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.10), inset 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  }
+  .dev-host-dot {
+    width: 5.5px; height: 5.5px; border-radius: 50%; flex-shrink: 0;
+    background: var(--dh-ok); opacity: 0.42; transition: opacity 120ms ease;
+  }
+  .dev-host-dot.remote { background: var(--dh-accent); }
+  .dev-host-tab:hover .dev-host-dot,
+  .dev-host-tab.active .dev-host-dot { opacity: 1; }
+  .dev-search-wrap {
+    display: flex; align-items: center; gap: 6px;
+    height: 28px; padding: 0 6px 0 8px; border-radius: 8px;
+    background: rgba(0, 0, 0, 0.22);
+    box-shadow: inset 0 0 0 0.5px var(--dh-pill-border);
+    transition: box-shadow 120ms ease, background-color 120ms ease;
+  }
+  html.light .dev-search-wrap {
+    background: rgba(0, 0, 0, 0.045);
+  }
+  .dev-search-wrap:focus-within {
+    box-shadow: inset 0 0 0 1px rgba(10, 132, 255, 0.55);
+  }
+  .dev-search-wrap.hidden { display: none; }
+  .dev-search-ico {
+    width: 12.5px; height: 12.5px; color: var(--dh-muted); flex-shrink: 0;
+  }
+  .dev-search-input {
+    flex: 1; min-width: 0; border: none; background: transparent; color: var(--dh-text);
+    font: 11.5px/1.3 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    outline: none; padding: 0;
+    user-select: text; -webkit-user-select: text;
+  }
+  .dev-search-input::placeholder { color: var(--dh-muted); }
+  .dev-search-clear {
+    width: 18px; height: 18px; padding: 0; border-radius: 999px; flex-shrink: 0;
+    color: var(--dh-muted); opacity: 0.8;
+  }
+  .dev-search-clear:hover { background: var(--dh-row-hover); color: var(--dh-text); opacity: 1; }
+  .dev-search-clear.hidden { display: none; }
+  .dev-search-clear svg { width: 11px; height: 11px; }
+  .dev-filter-bar {
+    display: flex; align-items: center; gap: 3px; flex-wrap: nowrap;
+    overflow-x: auto; scrollbar-width: none; padding: 1px 0;
+  }
+  .dev-filter-bar::-webkit-scrollbar { display: none; }
+  .dev-filter-bar.hidden { display: none; }
+  .dev-filter-chip {
+    flex: 1 1 0; min-width: max-content; height: 22px; padding: 0 7px; border-radius: 6px;
+    font-size: 10.5px; font-weight: 500; color: var(--dh-muted);
+    background: transparent;
+  }
+  .dev-filter-chip:hover { background: var(--dh-row-hover); color: var(--dh-text); }
+  .dev-filter-chip.active {
+    background: var(--dh-row-selected); color: var(--dh-text); font-weight: 600;
+    box-shadow: inset 0 0 0 0.5px var(--dh-row-selected-ring);
   }
   .dev-pop-refresh {
     width: 24px; height: 24px; border-radius: 999px; color: var(--dh-muted); flex-shrink: 0;
@@ -214,22 +361,37 @@
   .dev-pop-refresh.spinning svg { animation: dh-spin 700ms linear infinite; }
   .dev-pop-list {
     display: flex; flex-direction: column; gap: 2px;
-    max-height: 296px; overflow-y: auto; scrollbar-width: thin;
+    max-height: 296px; overflow-y: auto;
+    padding-right: 2px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  }
+  html.light .dev-pop-list {
+    scrollbar-color: rgba(0, 0, 0, 0.18) transparent;
+  }
+  .dev-pop-list.has-bottom-fade {
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
   }
   .dev-row {
-    display: flex; align-items: center; gap: 2px; border-radius: 8px; padding-right: 4px;
-    transition-property: background-color; transition-duration: 110ms; transition-timing-function: ease-out;
+    display: flex; align-items: center; gap: 2px; border-radius: 8px; padding-right: 0;
+    transition-property: background-color, box-shadow; transition-duration: 110ms; transition-timing-function: ease-out;
   }
-  .dev-row:hover { background: var(--dh-pill-hover); }
-  .dev-row.selected { background: var(--dh-pill-active-bg); }
+  .dev-row:has(.dev-power-btn) { padding-right: 4px; }
+  .dev-row:hover { background: var(--dh-row-hover); }
+  .dev-row.selected {
+    background: var(--dh-row-selected);
+    box-shadow: inset 0 0 0 0.5px var(--dh-row-selected-ring);
+  }
+  .dev-row.selected .dev-item-meta { color: var(--dh-meta-selected); }
   .dev-item {
     width: 100%; flex: 1; min-width: 0; justify-content: space-between; align-items: center; gap: 10px;
     padding: 6px 8px; border-radius: 8px; text-align: left;
   }
   .dev-row .dev-item:hover:not(:disabled) { background: transparent; }
   .dev-row .dev-item:active { transform: none; }
-  .dev-item:hover:not(:disabled) { background: var(--dh-pill-hover); }
-  .dev-item.selected { background: var(--dh-pill-active-bg); }
+  .dev-item:hover:not(:disabled) { background: var(--dh-row-hover); }
+  .dev-item.selected { background: var(--dh-row-selected); }
   .dev-power-btn {
     width: 24px; height: 24px; padding: 0; border-radius: 6px; flex-shrink: 0;
     color: var(--dh-muted); opacity: 0.72;
@@ -241,7 +403,8 @@
   .dev-item-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
   .dev-item-ico {
     width: 24px; height: 24px; border-radius: 6px; flex-shrink: 0;
-    background: rgba(255, 255, 255, 0.05); border: 0.5px solid var(--dh-pill-border);
+    background: rgba(255, 255, 255, 0.05); border: none;
+    box-shadow: inset 0 0 0 0.5px var(--dh-pill-border);
     display: flex; align-items: center; justify-content: center; color: var(--dh-text); opacity: 0.85;
   }
   html.light .dev-item-ico { background: rgba(0, 0, 0, 0.04); }
@@ -264,7 +427,7 @@
   /* ── More Actions Popover (••• — Lock, Siri, Duo Hinge Angle) ────────────────────────────── */
   .more-pop {
     display: none; flex-direction: column; gap: 4px;
-    position: absolute; top: 46px; right: 14px; min-width: 196px;
+    position: absolute; top: calc(100% + 2px); right: 14px; min-width: 196px;
     padding: 6px; border-radius: 14px;
     background: var(--dh-popover-bg);
     backdrop-filter: blur(26px) saturate(180%);
@@ -314,15 +477,11 @@
   }
   .banner.show { display: flex; }
 
-  /* ── Main Device Hub Canvas ──────────────────────────────────────────────────────────────── */
+  /* ── Main Device Hub Canvas (aligned with Orca official bg-muted stage) ──────────────────── */
   .stage {
     flex: 1; min-height: 0; display: flex; flex-direction: column;
     align-items: center; justify-content: center;
     padding: 8px 16px 16px; position: relative; overflow: hidden;
-    background: radial-gradient(ellipse 72% 58% at 50% 46%, rgba(255, 255, 255, 0.032) 0%, transparent 72%);
-  }
-  html.light .stage {
-    background: radial-gradient(ellipse 72% 58% at 50% 46%, rgba(0, 0, 0, 0.025) 0%, transparent 72%);
   }
   .empty {
     text-align: center; max-width: 260px; display: flex; flex-direction: column;
@@ -358,18 +517,18 @@
   .bezel-wrap.pan-ready #screen,
   .bezel-wrap.panning #screen { cursor: inherit; }
 
-  /* Concentric titanium bezel: outer 34px = inner 27px + padding 7px */
+  /* 1:1 Orca official emulator device bezel (bg-black + proportional radii + PhoneHardwareButtons) */
   .frame {
     position: relative; margin: auto;
     display: flex; align-items: center; justify-content: center;
-    padding: 7px;
-    border-radius: 34px;
-    background: var(--dh-bezel-bg);
-    box-shadow:
-      0 0 0 1px rgba(255, 255, 255, 0.12),
-      inset 0 1px 0 rgba(255, 255, 255, 0.12),
-      var(--dh-bezel-shadow);
+    padding: 0 var(--hw-outset-x, 0px);
     flex-shrink: 0;
+  }
+  .frame.landscape {
+    padding: var(--hw-outset-y, 0px) 0;
+  }
+  .frame.duo-closed:not(.landscape) {
+    padding: 0 var(--hw-outset-x, 0px) 0 0;
   }
   .frame.awaiting { display: none; }
   .connecting {
@@ -384,29 +543,84 @@
     animation: dh-spin 720ms linear infinite;
   }
   @keyframes dh-spin { to { transform: rotate(360deg); } }
-  .frame.tv {
-    padding: 6px 6px 12px; border-radius: 14px;
-    background: linear-gradient(180deg, #27272a 0%, #141416 100%);
+  .frame-shell {
+    position: relative;
+    display: flex; align-items: center; justify-content: center;
+    padding: var(--bezel, 9px);
+    border-radius: var(--outer-r, 50px);
+    background: var(--dh-bezel-bg);
+    box-shadow: var(--dh-bezel-shadow);
+    overflow: hidden;
+    flex-shrink: 0;
   }
-  .frame.ipad {
-    padding: 8px; border-radius: 20px;
+  .frame.tv .frame-shell {
+    padding: var(--bezel, 8px) var(--bezel, 8px) 12px;
+    border-radius: 14px;
   }
-  .frame.android {
-    padding: 6px; border-radius: 22px;
-  }
-  /* 1:1 iPhone Duo Closed bezel: flat straight left hinge spine + rounded right corners */
-  .frame.duo-closed {
-    border-radius: 8px 34px 34px 8px;
+  /* 1:1 iPhone Duo Closed bezel: flat straight left hinge spine + proportional right corners */
+  .frame.duo-closed .frame-shell {
+    border-radius: var(--spine-outer-r, 10px) var(--outer-r, 50px) var(--outer-r, 50px) var(--spine-outer-r, 10px);
   }
   .screen-clip {
-    position: relative; border-radius: 27px; overflow: hidden; background: #000;
+    position: relative; border-radius: var(--inner-r, 41px); overflow: hidden; background: #000;
     display: flex; align-items: center; justify-content: center;
     box-shadow: 0 0 0 1px var(--dh-screen-outline);
   }
   .frame.tv .screen-clip { border-radius: 8px; }
-  .frame.ipad .screen-clip { border-radius: 12px; }
-  .frame.android .screen-clip { border-radius: 16px; }
-  .frame.duo-closed .screen-clip { border-radius: 3px 27px 27px 3px; }
+  .frame.duo-closed .screen-clip {
+    border-radius: var(--spine-inner-r, 4px) var(--inner-r, 41px) var(--inner-r, 41px) var(--spine-inner-r, 4px);
+  }
+
+  /* Official Orca PhoneHardwareButtons (portrait: left Action/Vol+/Vol-, right Power; landscape: top/bottom) */
+  .hw-btn {
+    position: absolute; pointer-events: none;
+    display: none;
+    background: var(--dh-hw-btn-bg);
+    box-shadow: var(--dh-hw-btn-ring);
+  }
+  .frame.has-hw-buttons .hw-btn { display: block; }
+  .frame.duo-partial .hw-btn,
+  .frame.tv .hw-btn,
+  .frame.ipad .hw-btn { display: none; }
+  .frame.duo-closed .hw-action,
+  .frame.duo-closed .hw-vol-up,
+  .frame.duo-closed .hw-vol-down { display: none; }
+
+  .frame:not(.landscape) .hw-action,
+  .frame:not(.landscape) .hw-vol-up,
+  .frame:not(.landscape) .hw-vol-down {
+    left: var(--hw-inset, 0px);
+    width: var(--hw-thick, 4px);
+    border-radius: 2px 0 0 2px;
+  }
+  .frame:not(.landscape) .hw-action { top: 16%; height: var(--hw-action-len, 24px); }
+  .frame:not(.landscape) .hw-vol-up { top: 24%; height: var(--hw-vol-len, 48px); }
+  .frame:not(.landscape) .hw-vol-down { top: 33%; height: var(--hw-vol-len, 48px); }
+  .frame:not(.landscape) .hw-power {
+    right: var(--hw-inset, 0px);
+    top: 24%;
+    width: var(--hw-thick, 4px);
+    height: var(--hw-power-len, 58px);
+    border-radius: 0 2px 2px 0;
+  }
+
+  .frame.landscape .hw-action,
+  .frame.landscape .hw-vol-up,
+  .frame.landscape .hw-vol-down {
+    top: var(--hw-inset, 0px);
+    height: var(--hw-thick, 4px);
+    border-radius: 2px 2px 0 0;
+  }
+  .frame.landscape .hw-action { left: 16%; width: var(--hw-action-len, 24px); }
+  .frame.landscape .hw-vol-up { left: 24%; width: var(--hw-vol-len, 48px); }
+  .frame.landscape .hw-vol-down { left: 33%; width: var(--hw-vol-len, 48px); }
+  .frame.landscape .hw-power {
+    bottom: var(--hw-inset, 0px);
+    left: 24%;
+    height: var(--hw-thick, 4px);
+    width: var(--hw-power-len, 58px);
+    border-radius: 0 0 2px 2px;
+  }
 
   #screen { display: block; cursor: pointer; touch-action: none; outline: none; }
   .frame.tv #screen { cursor: default; }
@@ -433,65 +647,63 @@
   .frame.duo-partial {
     padding: 0; border-radius: 0; background: transparent; box-shadow: none;
   }
-  .frame.duo-partial > .screen-clip { display: none; }
+  .frame.duo-partial > .frame-shell { display: none; }
   .frame.duo-partial > .duo-wings { display: flex; flex-direction: row; }
   .frame.duo-partial.duo-tabletop > .duo-wings { flex-direction: column; padding: 4px 8px; }
 
   .duo-wing {
     position: relative; display: flex; align-items: center; justify-content: center;
-    background: linear-gradient(160deg, #2d2d31 0%, #18181b 50%, #111114 100%);
-    box-shadow: 0 22px 52px rgba(0, 0, 0, 0.56), 0 4px 14px rgba(0, 0, 0, 0.30);
+    background: var(--dh-bezel-bg);
+    box-shadow: var(--dh-bezel-shadow);
     transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
     backface-visibility: hidden;
   }
-  html.light .duo-wing {
-    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.20), 0 4px 12px rgba(0, 0, 0, 0.10);
-  }
   .duo-wing-a {
-    padding: 6px 0 6px 6px;
-    border: 1.5px solid rgba(255, 255, 255, 0.18);
+    padding: var(--wing-bezel, 9px) 0 var(--wing-bezel, 9px) var(--wing-bezel, 9px);
+    border: 1px solid rgba(255, 255, 255, 0.10);
     border-right: none;
-    border-radius: 30px 4px 4px 30px;
+    border-radius: var(--wing-outer-r, 28px) 4px 4px var(--wing-outer-r, 28px);
     transform-origin: right center;
     transform: rotateY(var(--duo-tilt, 12deg));
   }
   .duo-wing-b {
-    padding: 6px 6px 6px 0;
-    border: 1.5px solid rgba(255, 255, 255, 0.18);
+    padding: var(--wing-bezel, 9px) var(--wing-bezel, 9px) var(--wing-bezel, 9px) 0;
+    border: 1px solid rgba(255, 255, 255, 0.10);
     border-left: none;
-    border-radius: 4px 30px 30px 4px;
+    border-radius: 4px var(--wing-outer-r, 28px) var(--wing-outer-r, 28px) 4px;
     transform-origin: left center;
     transform: rotateY(calc(var(--duo-tilt, 12deg) * -1));
   }
-  html.light .duo-wing-a { border-color: rgba(0, 0, 0, 0.24); }
-  html.light .duo-wing-b { border-color: rgba(0, 0, 0, 0.24); }
+  html.light .duo-wing-a { border-color: rgba(0, 0, 0, 0.22); }
+  html.light .duo-wing-b { border-color: rgba(0, 0, 0, 0.22); }
 
   .frame.duo-tabletop .duo-wing-a {
-    padding: 6px 6px 0 6px;
-    border: 1.5px solid rgba(255, 255, 255, 0.18);
+    padding: var(--wing-bezel, 9px) var(--wing-bezel, 9px) 0 var(--wing-bezel, 9px);
+    border: 1px solid rgba(255, 255, 255, 0.10);
     border-bottom: none;
-    border-radius: 30px 30px 4px 4px;
+    border-radius: var(--wing-outer-r, 28px) var(--wing-outer-r, 28px) 4px 4px;
     transform-origin: center bottom;
     transform: rotateX(calc(var(--duo-tilt, 12deg) * -1));
   }
   .frame.duo-tabletop .duo-wing-b {
-    padding: 0 6px 6px 6px;
-    border: 1.5px solid rgba(255, 255, 255, 0.18);
+    padding: 0 var(--wing-bezel, 9px) var(--wing-bezel, 9px) var(--wing-bezel, 9px);
+    border: 1px solid rgba(255, 255, 255, 0.10);
     border-top: none;
-    border-radius: 4px 4px 30px 30px;
+    border-radius: 4px 4px var(--wing-outer-r, 28px) var(--wing-outer-r, 28px);
     transform-origin: center top;
     transform: rotateX(var(--duo-tilt, 12deg));
   }
   html.light .frame.duo-tabletop .duo-wing-a,
-  html.light .frame.duo-tabletop .duo-wing-b { border-color: rgba(0, 0, 0, 0.24); }
+  html.light .frame.duo-tabletop .duo-wing-b { border-color: rgba(0, 0, 0, 0.22); }
 
   .duo-wing-clip {
     position: relative; overflow: hidden; background: #000; display: flex;
+    box-shadow: 0 0 0 1px var(--dh-screen-outline);
   }
-  .duo-wing-a .duo-wing-clip { border-radius: 24px 0 0 24px; }
-  .duo-wing-b .duo-wing-clip { border-radius: 0 24px 24px 0; }
-  .frame.duo-tabletop .duo-wing-a .duo-wing-clip { border-radius: 24px 24px 0 0; }
-  .frame.duo-tabletop .duo-wing-b .duo-wing-clip { border-radius: 0 0 24px 24px; }
+  .duo-wing-a .duo-wing-clip { border-radius: var(--wing-inner-r, 21px) 0 0 var(--wing-inner-r, 21px); }
+  .duo-wing-b .duo-wing-clip { border-radius: 0 var(--wing-inner-r, 21px) var(--wing-inner-r, 21px) 0; }
+  .frame.duo-tabletop .duo-wing-a .duo-wing-clip { border-radius: var(--wing-inner-r, 21px) var(--wing-inner-r, 21px) 0 0; }
+  .frame.duo-tabletop .duo-wing-b .duo-wing-clip { border-radius: 0 0 var(--wing-inner-r, 21px) var(--wing-inner-r, 21px); }
 
   .duo-wing-canvas { display: block; cursor: pointer; touch-action: none; outline: none; }
   .bezel-wrap.pan-ready .duo-wing-canvas,
@@ -516,13 +728,13 @@
 
   .duo-hw-btn {
     position: absolute; pointer-events: none;
-    background: linear-gradient(180deg, rgba(168, 170, 178, 0.56), rgba(92, 94, 102, 0.44));
-    box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.45);
+    background: var(--dh-hw-btn-bg);
+    box-shadow: var(--dh-hw-btn-ring);
   }
-  .duo-hw-vol1 { top: -3px; right: 34%; width: 11%; height: 2px; border-radius: 1.5px 1.5px 0 0; }
-  .duo-hw-vol2 { top: -3px; right: 19%; width: 11%; height: 2px; border-radius: 1.5px 1.5px 0 0; }
-  .duo-hw-side { right: -3px; top: 30%; width: 2px; height: 14%; border-radius: 0 1.5px 1.5px 0; }
-  .duo-hw-cam  { right: -3px; top: 63%; width: 2px; height: 14%; border-radius: 0 1.5px 1.5px 0; }
+  .duo-hw-vol1 { top: -3px; right: 34%; width: 11%; height: 2.5px; border-radius: 1.5px 1.5px 0 0; }
+  .duo-hw-vol2 { top: -3px; right: 19%; width: 11%; height: 2.5px; border-radius: 1.5px 1.5px 0 0; }
+  .duo-hw-side { right: -3px; top: 30%; width: 2.5px; height: 14%; border-radius: 0 1.5px 1.5px 0; }
+  .duo-hw-cam  { right: -3px; top: 63%; width: 2.5px; height: 14%; border-radius: 0 1.5px 1.5px 0; }
   .frame.duo-tabletop .duo-hw-btn { display: none; }
   .duo-wings.flash-go .duo-wing-clip::after {
     content: ""; position: absolute; inset: 0; background: #fff; opacity: 0.7; pointer-events: none;
@@ -690,14 +902,20 @@
             <path d="m4.5 6.25 3.5 3.5 3.5-3.5"/>
           </svg>
         </button>
-        <span id="sub" class="sub">Idle</span>
+        <div class="sub-row">
+          <span id="host-badge" class="host-badge hidden"></span>
+          <span id="sub" class="sub">Idle</span>
+        </div>
       </div>
     </div>
 
     <!-- Simulator Switcher Popover -->
     <div id="device-pop" class="device-pop" role="listbox" aria-label="Switch Simulator">
       <div class="dev-pop-head">
-        <span id="dev-pop-title" class="dev-pop-title">Simulators</span>
+        <div class="dev-pop-head-left">
+          <span id="dev-pop-title" class="dev-pop-title">Simulators</span>
+          <span id="dev-pop-host-badge" class="host-badge hidden"></span>
+        </div>
         <button id="btn-dev-refresh" type="button" class="dev-pop-refresh" title="Refresh simulators" aria-label="Refresh simulators">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
             <path d="M13.25 8a5.25 5.25 0 1 1-1.38-3.55"/>
@@ -705,6 +923,18 @@
           </svg>
         </button>
       </div>
+      <div id="dev-host-tabs" class="dev-host-tabs hidden" role="tablist" aria-label="Host"></div>
+      <div id="dev-search-wrap" class="dev-search-wrap hidden">
+        <svg class="dev-search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+          <circle cx="7" cy="7" r="4.75"/>
+          <path d="m10.5 10.5 3.25 3.25"/>
+        </svg>
+        <input id="dev-search-input" class="dev-search-input" type="text" autocomplete="off" spellcheck="false" placeholder="Search simulators…" aria-label="Search simulators" />
+        <button id="btn-dev-search-clear" type="button" class="dev-search-clear hidden" title="Clear search" aria-label="Clear search">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="m4.5 4.5 7 7M11.5 4.5l-7 7"/></svg>
+        </button>
+      </div>
+      <div id="dev-filter-bar" class="dev-filter-bar hidden" role="tablist" aria-label="Filter simulators"></div>
       <div id="dev-pop-list" class="dev-pop-list"></div>
     </div>
 
@@ -808,11 +1038,17 @@
         <span>Connecting to display…</span>
       </div>
       <div id="frame" class="frame awaiting">
-        <div class="screen-clip">
-          <canvas id="screen" width="390" height="844" tabindex="-1"></canvas>
-          <div id="fold-crease"></div>
-          <div id="flash"></div>
-          <div id="drag-dot"></div>
+        <span class="hw-btn hw-action" aria-hidden="true"></span>
+        <span class="hw-btn hw-vol-up" aria-hidden="true"></span>
+        <span class="hw-btn hw-vol-down" aria-hidden="true"></span>
+        <span class="hw-btn hw-power" aria-hidden="true"></span>
+        <div class="frame-shell">
+          <div class="screen-clip">
+            <canvas id="screen" width="390" height="844" tabindex="-1"></canvas>
+            <div id="fold-crease"></div>
+            <div id="flash"></div>
+            <div id="drag-dot"></div>
+          </div>
         </div>
         <div id="duo-wings" class="duo-wings">
           <div class="duo-wing duo-wing-a">
@@ -1077,6 +1313,7 @@
 <script>
 const dot = document.getElementById('dot');
 const titleEl = document.getElementById('title');
+const hostBadgeEl = document.getElementById('host-badge');
 const subEl = document.getElementById('sub');
 const emptyEl = document.getElementById('empty');
 const emptyTitleEl = document.getElementById('empty-title');
@@ -1122,6 +1359,12 @@ const btnPop = document.getElementById('btn-pop');
 const btnDevice = document.getElementById('btn-device');
 const devicePopEl = document.getElementById('device-pop');
 const devPopTitleEl = document.getElementById('dev-pop-title');
+const devPopHostBadgeEl = document.getElementById('dev-pop-host-badge');
+const devHostTabsEl = document.getElementById('dev-host-tabs');
+const devSearchWrapEl = document.getElementById('dev-search-wrap');
+const devSearchInputEl = document.getElementById('dev-search-input');
+const btnDevSearchClear = document.getElementById('btn-dev-search-clear');
+const devFilterBarEl = document.getElementById('dev-filter-bar');
 const devPopListEl = document.getElementById('dev-pop-list');
 const btnDevRefresh = document.getElementById('btn-dev-refresh');
 const btnChooseSim = document.getElementById('btn-choose-sim');
@@ -1150,6 +1393,30 @@ function displayHost(raw) {
   return raw;
 }
 
+function isRemoteHostName(raw) {
+  return Boolean(raw && raw !== 'local' && raw !== 'Local Mac');
+}
+
+function formatHostBadgeText(raw, isRemote) {
+  const remote = typeof isRemote === 'boolean' ? isRemote : isRemoteHostName(raw);
+  if (!remote) return t('host.localBadge', null, 'Local');
+  return t('host.remoteBadge', { name: displayHost(raw) }, 'Remote · ' + displayHost(raw));
+}
+
+function updateHeaderHostBadge(rawHost, isRemote) {
+  if (!rawHost && isRemote === null) {
+    hostBadgeEl.className = 'host-badge hidden';
+    hostBadgeEl.textContent = '';
+    hostBadgeEl.removeAttribute('title');
+    return;
+  }
+  const remote = typeof isRemote === 'boolean' ? isRemote : isRemoteHostName(rawHost);
+  const label = formatHostBadgeText(rawHost, remote);
+  hostBadgeEl.className = 'host-badge ' + (remote ? 'remote' : 'local');
+  hostBadgeEl.textContent = label;
+  hostBadgeEl.setAttribute('title', label);
+}
+
 function setTip(el, tip, aria) {
   if (!el) return;
   el.setAttribute('data-tip', tip);
@@ -1161,6 +1428,11 @@ function applyStaticI18n() {
   document.title = t('preview.title', null, 'Device Preview');
   btnDevice.setAttribute('title', t('preview.switchSim', null, 'Switch Simulator'));
   devicePopEl.setAttribute('aria-label', t('preview.switchSim', null, 'Switch Simulator'));
+  devHostTabsEl.setAttribute('aria-label', t('kv.host', null, 'Host'));
+  devSearchInputEl.setAttribute('placeholder', t('preview.searchSims', null, 'Search simulators…'));
+  devSearchInputEl.setAttribute('aria-label', t('preview.searchSims', null, 'Search simulators…'));
+  btnDevSearchClear.setAttribute('title', t('preview.clearSearch', null, 'Clear search'));
+  btnDevSearchClear.setAttribute('aria-label', t('preview.clearSearch', null, 'Clear search'));
   btnDevRefresh.setAttribute('title', t('preview.refreshSims', null, 'Refresh simulators'));
   btnDevRefresh.setAttribute('aria-label', t('preview.refreshSims', null, 'Refresh simulators'));
   setTip(document.getElementById('btn-kbd'), t('preview.liveKeyboard', null, 'Live Keyboard'));
@@ -1219,6 +1491,7 @@ function applyStaticI18n() {
   if (current) applyState(current);
   else {
     titleEl.textContent = t('preview.title', null, 'Device Preview');
+    updateHeaderHostBadge('', null);
     subEl.textContent = t('preview.idle', null, 'Idle');
     emptyTitleEl.textContent = t('preview.noActiveTitle', null, 'No active preview');
     emptyDescEl.textContent = t('preview.noActiveDesc', null, 'Select a simulator or Android device from the switcher above, or click Connect below.');
@@ -1245,8 +1518,16 @@ let zoomScale = 1;
 let spacePanKey = false;
 let previewDevices = [];
 let previewDevicesHost = '';
+let previewDevicesIsRemote = false;
+let previewSelectedHostId = '';
+let previewActiveHostId = '';
+let previewHosts = [];
 let previewWorkspaceKey = '';
+let devSearchQuery = '';
+let devCategoryFilter = 'all';
+let filteredPreviewDevices = [];
 let devicesLoading = false;
+let devicesLoadSeq = 0;
 let devicesError = '';
 let switchingDevice = false;
 let pendingSwitchUdid = '';
@@ -1309,19 +1590,18 @@ function updateFpsLabel(mode) {
     }
   }
   const fps = activeCount >= 2 ? Math.min(120, Math.round((activeCount * 1000) / activeSum)) : 0;
-  const host = displayHost(current && current.host);
   const snap = t('preview.snapshot', null, 'Snapshot');
   const text = mode === 'h264'
-    ? (fps >= 2 ? 'H.264 · ' + host + ' · ' + fps + ' fps' : 'H.264 · ' + host)
+    ? (fps >= 2 ? 'H.264 · ' + fps + ' fps' : 'H.264')
     : mode === 'mjpeg'
-      ? (fps >= 2 ? host + ' · ' + fps + ' fps' : host)
-      : snap + ' · ' + host;
+      ? (fps >= 2 ? fps + ' fps' : '')
+      : snap;
   if (current) subEl.textContent = text;
   clearTimeout(fpsIdleTimer);
   fpsIdleTimer = setTimeout(() => {
     frameTimes.length = 0;
     if (current && current.active) {
-      subEl.textContent = mode === 'h264' ? 'H.264 · ' + host : mode === 'mjpeg' ? host : snap + ' · ' + host;
+      subEl.textContent = mode === 'h264' ? 'H.264' : mode === 'mjpeg' ? '' : snap;
     }
   }, 900);
 }
@@ -1421,8 +1701,8 @@ function updateHingeUI(angle) {
   foldCreaseEl.classList.toggle('show', false);
   foldCreaseEl.classList.toggle('horizontal', isTabletop);
   frameEl.classList.toggle('duo-closed', Boolean(current && current.isFoldable && hingeAngle <= 15));
-  if (showPartial && hasFrame) {
-    syncDuoWingCanvases();
+  if (hasFrame) {
+    if (showPartial) syncDuoWingCanvases();
     fitCanvas(false);
   }
 }
@@ -1516,7 +1796,7 @@ function resetDeviceVisualState(targetDev) {
   clearFrameWatchdog();
   foldCreaseEl.classList.remove('show');
   blockedBanner.classList.remove('show');
-  frameEl.classList.remove('duo-partial', 'duo-tabletop', 'duo-closed');
+  frameEl.classList.remove('duo-partial', 'duo-tabletop', 'duo-closed', 'has-hw-buttons', 'landscape');
   if (canvasEl.width && canvasEl.height) {
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, canvasEl.width, canvasEl.height);
@@ -1538,6 +1818,7 @@ function applyState(s) {
     syncFrameVisibility();
     dot.className = 'dot';
     titleEl.textContent = t('preview.title', null, 'Device Preview');
+    updateHeaderHostBadge('', null);
     subEl.textContent = s && s.error ? t('preview.unavailable', null, 'Unavailable') : t('preview.idle', null, 'Idle');
     emptyEl.style.display = 'flex';
     emptyTitleEl.textContent = s && s.error ? t('preview.unavailableTitle', null, 'Preview unavailable') : t('preview.noActiveTitle', null, 'No active preview');
@@ -1572,12 +1853,15 @@ function applyState(s) {
   }
   deviceKey = nextDeviceKey;
   streamKey = nextStreamKey;
-  if (s.host && previewDevicesHost && s.host !== previewDevicesHost) {
+  if (s.host && previewDevicesHost && s.host !== previewDevicesHost && !devicePopEl.classList.contains('show')) {
     previewDevices = [];
     previewDevicesHost = s.host;
+    previewDevicesIsRemote = isRemoteHostName(s.host);
+    previewSelectedHostId = '';
     previewWorkspaceKey = '';
   } else if (s.udid && previewDevices.length) {
-    const hit = previewDevices.find((d) => d.udid === s.udid);
+    const sameHost = !previewActiveHostId || !previewSelectedHostId || previewActiveHostId === previewSelectedHostId;
+    const hit = sameHost ? previewDevices.find((d) => d.udid === s.udid) : null;
     if (hit && hit.kind === 'simulator' && hit.state !== 'booted') hit.state = 'booted';
   }
 
@@ -1589,11 +1873,12 @@ function applyState(s) {
   const connSpan = connectingEl.querySelector('span:last-child');
   if (connSpan) connSpan.textContent = t('preview.connectingDisplay', null, 'Connecting to display…');
   titleEl.textContent = s.deviceName || t('preview.simulators', null, 'Simulator');
+  updateHeaderHostBadge(s.host || 'Local Mac');
   subEl.textContent = s.mode === 'h264'
-    ? 'H.264 · ' + displayHost(s.host)
+    ? 'H.264'
     : s.mode === 'mjpeg'
-      ? displayHost(s.host)
-      : t('preview.snapshot', null, 'Snapshot') + ' · ' + displayHost(s.host);
+      ? ''
+      : t('preview.snapshot', null, 'Snapshot');
   dot.className = (s.mode === 'mjpeg' || s.mode === 'h264') ? 'dot live' : 'dot poll';
   emptyEl.style.display = 'none';
   bezelWrapEl.classList.add('visible');
@@ -1696,26 +1981,108 @@ function parseAvcCodecFromAnnexB(bytes) {
 function logicalRefSize() {
   if (!canvasEl.width || !canvasEl.height) return { w: 393, h: 852 };
   const isTv = Boolean(current && current.osFamily === 'tvos');
-  const isDuoInner = Boolean(current && current.isFoldable && lastDuoInner);
+  const isDuo = Boolean(current && current.isFoldable);
+  const isDuoInner = Boolean(isDuo && lastDuoInner);
+  const isDuoOuter = Boolean(isDuo && !lastDuoInner);
   const isIpad = !isTv && Boolean(current && (/\bipad\b/i.test(current.deviceName || '') || (current.platform === 'android' && /\btablet\b|\bpad\b/i.test(current.deviceName || ''))));
-  // Anchor 1:1 to stable logical points so Auto Retina 720p <-> Full sharpen never jumps size.
-  const longSide = isTv ? 960 : isDuoInner ? 951 : isIpad ? 1024 : 852;
+  // Anchor 1:1 to stable logical points (Duo outer: 466x678, Duo inner: 951x669) so resolution switches never jump size.
+  const longSide = isTv ? 960 : isDuoInner ? 951 : isDuoOuter ? 678 : isIpad ? 1024 : 852;
   const aspect = canvasEl.width / canvasEl.height;
   return canvasEl.width >= canvasEl.height
     ? { w: longSide, h: Math.max(1, Math.round(longSide / aspect)) }
     : { w: Math.max(1, Math.round(longSide * aspect)), h: longSide };
 }
 
+function clampNum(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function resolveOfficialFrameKind(dispW, dispH) {
+  if (current && current.osFamily === 'tvos') return 'tv';
+  const isDuo = Boolean(current && current.isFoldable);
+  if (isDuo && hingeAngle <= 15) return 'phone';
+  if (isDuo && lastDuoInner) return 'tablet';
+  const name = (current && current.deviceName) || '';
+  if (/\bipad\b/i.test(name)) return 'tablet';
+  if (/\biphone\b/i.test(name)) return 'phone';
+  if (current && current.platform === 'android' && /\btablet\b|\bpad\b/i.test(name)) return 'tablet';
+  const ratio = dispW > 0 && dispH > 0 ? dispW / dispH : 9 / 19;
+  return ratio > 0.62 && ratio < 1.62 ? 'tablet' : 'phone';
+}
+
+function measureOfficialChrome(dispW, dispH, kind) {
+  const shortSide = Math.min(dispW, dispH);
+  if (kind === 'tv') {
+    const bezel = clampNum(shortSide * 0.016, 6, 12);
+    return { bezel, hardwareOutset: 0, sideButtonThickness: 0, outerRadius: 14, innerRadius: 8 };
+  }
+  if (kind === 'tablet') {
+    const bezel = clampNum(shortSide * 0.026, 8, 22);
+    const outerRadius = clampNum(shortSide * 0.065, 24, 56);
+    const innerRadius = clampNum(outerRadius - bezel * 0.7, 18, 48);
+    return { bezel, hardwareOutset: 0, sideButtonThickness: 0, outerRadius, innerRadius };
+  }
+  const bezel = clampNum(shortSide * 0.021, 7, 15);
+  const hardwareOutset = clampNum(shortSide * 0.012, 3, 7);
+  const sideButtonThickness = clampNum(shortSide * 0.01, 3, 6);
+  const outerRadius = clampNum(shortSide * 0.135, 44, 92);
+  const innerRadius = clampNum(outerRadius - bezel, 34, 82);
+  return { bezel, hardwareOutset, sideButtonThickness, outerRadius, innerRadius };
+}
+
+function applyOfficialFrameChrome(dispW, dispH) {
+  const kind = resolveOfficialFrameKind(dispW, dispH);
+  const chrome = measureOfficialChrome(dispW, dispH, kind);
+  const isDuoClosed = Boolean(current && current.isFoldable && hingeAngle <= 15);
+  const isLandscape = dispW > dispH;
+  const shortSide = Math.min(dispW, dispH);
+  const shellW = dispW + chrome.bezel * 2;
+  const shellH = dispH + chrome.bezel * 2;
+  // iPhone Duo closed outer screen shares the folded tablet shell's outer corner geometry on its right edge.
+  const outerR = isDuoClosed ? clampNum(shortSide * 0.095, 30, 52) : chrome.outerRadius;
+  const innerR = isDuoClosed ? clampNum(outerR - chrome.bezel, 22, 42) : chrome.innerRadius;
+  const spineOuter = clampNum(outerR * 0.18, 6, 10);
+  const spineInner = Math.max(3, spineOuter - chrome.bezel * 0.65);
+
+  frameEl.classList.toggle('has-hw-buttons', kind === 'phone');
+  frameEl.classList.toggle('landscape', kind === 'phone' && isLandscape);
+  frameEl.style.setProperty('--bezel', chrome.bezel.toFixed(2) + 'px');
+  frameEl.style.setProperty('--outer-r', outerR.toFixed(2) + 'px');
+  frameEl.style.setProperty('--inner-r', innerR.toFixed(2) + 'px');
+  frameEl.style.setProperty('--spine-outer-r', spineOuter.toFixed(2) + 'px');
+  frameEl.style.setProperty('--spine-inner-r', spineInner.toFixed(2) + 'px');
+  frameEl.style.setProperty('--hw-outset-x', (!isLandscape ? chrome.hardwareOutset : 0).toFixed(2) + 'px');
+  frameEl.style.setProperty('--hw-outset-y', (isLandscape ? chrome.hardwareOutset : 0).toFixed(2) + 'px');
+  frameEl.style.setProperty('--hw-inset', Math.max(0, chrome.hardwareOutset - chrome.sideButtonThickness).toFixed(2) + 'px');
+  frameEl.style.setProperty('--hw-thick', chrome.sideButtonThickness.toFixed(2) + 'px');
+
+  const btnAxis = isLandscape ? shellW : shellH;
+  frameEl.style.setProperty('--hw-action-len', clampNum(btnAxis * 0.04, 18, 34).toFixed(2) + 'px');
+  frameEl.style.setProperty('--hw-vol-len', clampNum(btnAxis * 0.08, 34, 64).toFixed(2) + 'px');
+  frameEl.style.setProperty('--hw-power-len', clampNum(btnAxis * 0.095, 42, 76).toFixed(2) + 'px');
+
+  const wingChrome = measureOfficialChrome(dispW, dispH, 'tablet');
+  frameEl.style.setProperty('--wing-bezel', wingChrome.bezel.toFixed(2) + 'px');
+  frameEl.style.setProperty('--wing-outer-r', wingChrome.outerRadius.toFixed(2) + 'px');
+  frameEl.style.setProperty('--wing-inner-r', wingChrome.innerRadius.toFixed(2) + 'px');
+}
+
 function computeFitScale() {
   if (!canvasEl.width || !canvasEl.height || !bezelWrapEl.clientWidth || !bezelWrapEl.clientHeight) return 1;
   const ref = logicalRefSize();
-  const isTv = Boolean(current && current.osFamily === 'tvos');
   const partial = isDuoPartialActive();
-  const bezelPadX = (isTv ? 16 : 18) + (partial ? 34 : 16);
-  const bezelPadY = (isTv ? 22 : 18) + (partial ? 38 : 16);
-  const maxW = Math.max(120, bezelWrapEl.clientWidth - bezelPadX);
-  const maxH = Math.max(120, bezelWrapEl.clientHeight - bezelPadY);
-  return Math.min(maxW / ref.w, maxH / ref.h);
+  const paneW = Math.max(120, bezelWrapEl.clientWidth - (partial ? 34 : 16));
+  const paneH = Math.max(120, bezelWrapEl.clientHeight - (partial ? 38 : 16));
+  const kind = resolveOfficialFrameKind(ref.w, ref.h);
+  const isLandscape = ref.w > ref.h;
+  let scale = Math.min(paneW / ref.w, paneH / ref.h);
+  for (let i = 0; i < 4; i++) {
+    const chrome = measureOfficialChrome(ref.w * scale, ref.h * scale, kind);
+    const extraX = chrome.bezel * 2 + (!isLandscape ? chrome.hardwareOutset * 2 : 0) + 1;
+    const extraY = chrome.bezel * 2 + (isLandscape ? chrome.hardwareOutset * 2 : 0) + (kind === 'tv' ? 6 : 0) + 1;
+    scale = Math.min(Math.max(1, paneW - extraX) / ref.w, Math.max(1, paneH - extraY) / ref.h);
+  }
+  return scale;
 }
 
 function effectiveZoomScale() {
@@ -1765,6 +2132,7 @@ function fitCanvas(preserveCenter) {
   const scale = effectiveZoomScale();
   const dispW = Math.max(1, Math.floor(ref.w * scale));
   const dispH = Math.max(1, Math.floor(ref.h * scale));
+  applyOfficialFrameChrome(dispW, dispH);
   canvasEl.style.width = dispW + 'px';
   canvasEl.style.height = dispH + 'px';
   const isTabletop = dispH > dispW;
@@ -2742,6 +3110,13 @@ function deviceIconSvg(dev) {
   return '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="4.5" y="1.75" width="7" height="12.5" rx="1.6"/><path d="M7 12h2"/></svg>';
 }
 
+function deviceCategory(dev) {
+  if (dev.platform === 'android') return 'android';
+  if (dev.deviceType === 'tv' || dev.osFamily === 'tvos' || /apple tv/i.test(dev.name || '')) return 'tv';
+  if (dev.deviceType === 'ipad' || /\bipad\b/i.test(dev.name || '')) return 'ipad';
+  return 'iphone';
+}
+
 function closeDevicePopover() {
   devicePopEl.classList.remove('show');
   btnDevice.classList.remove('open');
@@ -2750,26 +3125,107 @@ function closeDevicePopover() {
 
 function renderDevicePopover() {
   const rawHost = previewDevicesHost || (current && current.host) || '';
-  const hostLabel = rawHost ? displayHost(rawHost) : '';
+  const isRemote = previewDevicesHost ? previewDevicesIsRemote : isRemoteHostName(rawHost);
   const simsTitle = t('preview.simulators', null, 'Simulators');
-  devPopTitleEl.textContent = hostLabel ? simsTitle + ' · ' + hostLabel : simsTitle;
+  devPopTitleEl.textContent = simsTitle;
+  const showHostTabs = previewHosts.length > 1;
+  if (showHostTabs) {
+    devPopHostBadgeEl.className = 'host-badge hidden';
+    devPopHostBadgeEl.textContent = '';
+    devHostTabsEl.classList.remove('hidden');
+    const cols = previewHosts.length <= 3 ? previewHosts.length : 2;
+    devHostTabsEl.style.gridTemplateColumns = 'repeat(' + cols + ', minmax(0, 1fr))';
+    const activeTabId = previewSelectedHostId || previewActiveHostId || (previewHosts[0] && previewHosts[0].id) || 'local';
+    devHostTabsEl.innerHTML = previewHosts.map((h) => {
+      const active = h.id === activeTabId;
+      const label = formatHostBadgeText(h.name, Boolean(h.isRemote));
+      const tone = h.isRemote ? 'remote' : 'local';
+      return `<button type="button" class="dev-host-tab${active ? ' active ' + tone : ''}" role="tab" aria-selected="${active ? 'true' : 'false'}" data-host-id="${escHtml(h.id)}" title="${escHtml(label)}"><span class="dev-host-dot${h.isRemote ? ' remote' : ''}" aria-hidden="true"></span><span>${escHtml(label)}</span></button>`;
+    }).join('');
+  } else {
+    devHostTabsEl.classList.add('hidden');
+    devHostTabsEl.innerHTML = '';
+    if (rawHost) {
+      const label = formatHostBadgeText(rawHost, isRemote);
+      devPopHostBadgeEl.className = 'host-badge ' + (isRemote ? 'remote' : 'local');
+      devPopHostBadgeEl.textContent = label;
+      devPopHostBadgeEl.setAttribute('title', label);
+    } else {
+      devPopHostBadgeEl.className = 'host-badge hidden';
+      devPopHostBadgeEl.textContent = '';
+    }
+  }
   btnDevRefresh.classList.toggle('spinning', devicesLoading);
+  const showSearch = previewDevices.length > 5 || Boolean(devSearchQuery);
+  devSearchWrapEl.classList.toggle('hidden', !showSearch);
+  if (devSearchInputEl.value !== devSearchQuery) devSearchInputEl.value = devSearchQuery;
+  btnDevSearchClear.classList.toggle('hidden', !devSearchQuery);
+
+  const presentCats = new Set(previewDevices.map(deviceCategory));
+  const catOrder = ['iphone', 'ipad', 'tv', 'android'].filter((c) => presentCats.has(c));
+  if (devCategoryFilter !== 'all' && !presentCats.has(devCategoryFilter)) {
+    devCategoryFilter = 'all';
+  }
+  if (catOrder.length >= 2) {
+    const catLabels = {
+      all: t('preview.filterAll', null, 'All'),
+      iphone: 'iPhone',
+      ipad: 'iPad',
+      tv: 'TV',
+      android: 'Android'
+    };
+    devFilterBarEl.classList.remove('hidden');
+    devFilterBarEl.innerHTML = ['all', ...catOrder].map((cat) => {
+      const active = devCategoryFilter === cat;
+      return `<button type="button" class="dev-filter-chip${active ? ' active' : ''}" role="tab" aria-selected="${active ? 'true' : 'false'}" data-dev-cat="${cat}">${escHtml(catLabels[cat])}</button>`;
+    }).join('');
+  } else {
+    devFilterBarEl.classList.add('hidden');
+    devFilterBarEl.innerHTML = '';
+  }
+
   if (devicesLoading && !previewDevices.length) {
+    filteredPreviewDevices = [];
+    devPopListEl.classList.remove('has-bottom-fade');
     devPopListEl.innerHTML = '<div class="dev-pop-empty">' + escHtml(t('preview.loadingSims', null, 'Loading simulators…')) + '</div>';
     return;
   }
   if (!previewDevices.length) {
+    filteredPreviewDevices = [];
+    devPopListEl.classList.remove('has-bottom-fade');
     devPopListEl.innerHTML = '<div class="dev-pop-empty">' + escHtml(devicesError || t('preview.noSims', null, 'No simulators or emulators available.')) + '</div>';
     return;
   }
+
+  const q = devSearchQuery.trim().toLowerCase();
+  const matched = [];
+  for (let i = 0; i < previewDevices.length; i++) {
+    const d = previewDevices[i];
+    const cat = deviceCategory(d);
+    if (devCategoryFilter !== 'all' && cat !== devCategoryFilter) continue;
+    if (q) {
+      const osPrefix = d.platform === 'android' ? 'android' : d.osFamily === 'tvos' ? 'tvos' : 'ios';
+      const hay = [d.name, d.os, osPrefix, cat].filter(Boolean).join(' ').toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+    matched.push({ dev: d, idx: i });
+  }
+  filteredPreviewDevices = matched.map((m) => m.dev);
+  if (!matched.length) {
+    devPopListEl.classList.remove('has-bottom-fade');
+    devPopListEl.innerHTML = '<div class="dev-pop-empty">' + escHtml(t('preview.noMatchingSims', null, 'No matching simulators.')) + '</div>';
+    return;
+  }
+
   const activeUdid = current && current.active ? current.udid : '';
   const activeName = current && current.active ? current.deviceName : '';
+  const sameHostAsActive = !previewActiveHostId || !previewSelectedHostId || previewActiveHostId === previewSelectedHostId;
   const checkSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-6.5"/></svg>';
   const powerSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 2.25v4.75"/><path d="M5.1 4.2a4.75 4.75 0 1 0 5.8 0"/></svg>';
   const spinSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M13.25 8a5.25 5.25 0 1 1-1.38-3.55"/><path d="M13.25 2.75v2.5h-2.5"/></svg>';
   const prevScroll = devPopListEl.scrollTop;
-  devPopListEl.innerHTML = previewDevices.map((d, idx) => {
-    const selected = Boolean((activeUdid && d.udid === activeUdid) || (!activeUdid && activeName && d.name === activeName));
+  devPopListEl.innerHTML = matched.map(({ dev: d, idx }) => {
+    const selected = Boolean(sameHostAsActive && ((activeUdid && d.udid === activeUdid) || (!activeUdid && activeName && d.name === activeName)));
     const live = d.state === 'booted' || d.state === 'connected';
     const canShutdown = d.kind === 'simulator' && d.state === 'booted';
     const isShutting = shuttingDownUdid === d.udid;
@@ -2779,7 +3235,7 @@ function renderDevicePopover() {
       : t('dev.shutdown', null, 'Shutdown');
     const meta = [d.os ? osPrefix + ' ' + d.os : osPrefix, stateLabel].join(' · ');
     return `<div class="dev-row${selected ? ' selected' : ''}" role="option" aria-selected="${selected ? 'true' : 'false'}">
-      <button type="button" class="dev-item" data-dev-idx="${idx}" ${switchingDevice || isShutting ? 'disabled' : ''}>
+      <button type="button" class="dev-item" data-dev-idx="${idx}" title="${escHtml(d.name)}" ${switchingDevice || isShutting ? 'disabled' : ''}>
         <span class="dev-item-left">
           <span class="dev-item-ico">${deviceIconSvg(d)}</span>
           <span class="dev-item-text">
@@ -2796,49 +3252,82 @@ function renderDevicePopover() {
     </div>`;
   }).join('');
   if (prevScroll > 0) devPopListEl.scrollTop = prevScroll;
+  requestAnimationFrame(syncDevListFade);
 }
 
-async function loadPreviewDevices(refresh) {
-  if (devicesLoading) return;
+function syncDevListFade() {
+  const hasMoreBelow = devPopListEl.scrollHeight - devPopListEl.clientHeight - devPopListEl.scrollTop > 4;
+  devPopListEl.classList.toggle('has-bottom-fade', hasMoreBelow);
+}
+devPopListEl.addEventListener('scroll', syncDevListFade, { passive: true });
+
+async function loadPreviewDevices(refresh, envId) {
+  const seq = ++devicesLoadSeq;
+  const targetEnvId = envId || '';
+  if (targetEnvId && targetEnvId !== previewSelectedHostId) {
+    previewSelectedHostId = targetEnvId;
+    previewDevices = [];
+    const hitHost = previewHosts.find((h) => h.id === targetEnvId);
+    if (hitHost) {
+      previewDevicesHost = hitHost.name;
+      previewDevicesIsRemote = Boolean(hitHost.isRemote);
+    }
+  }
   devicesLoading = true;
   devicesError = '';
   renderDevicePopover();
   try {
-    const res = await window.orca.plugin.request('preview.devices', { refresh: Boolean(refresh) }, { timeoutMs: 25000 });
+    const req = { refresh: Boolean(refresh) };
+    if (targetEnvId) req.envId = targetEnvId;
+    const res = await window.orca.plugin.request('preview.devices', req, { timeoutMs: 25000 });
+    if (seq !== devicesLoadSeq) return;
     previewDevices = Array.isArray(res && res.devices) ? res.devices : [];
     previewDevicesHost = (res && res.host) || '';
+    previewDevicesIsRemote = Boolean(res && res.isRemote);
+    previewSelectedHostId = (res && res.selectedHostId) || targetEnvId || previewSelectedHostId;
+    previewActiveHostId = (res && res.activeHostId) || '';
+    previewHosts = Array.isArray(res && res.hosts) ? res.hosts : previewHosts;
     previewWorkspaceKey = (res && res.workspaceKey) || '';
     devicesError = (res && res.error) || '';
   } catch (e) {
+    if (seq !== devicesLoadSeq) return;
     devicesError = (e && e.message) || t('preview.loadSimsFailed', null, 'Could not load simulators');
   } finally {
-    devicesLoading = false;
-    renderDevicePopover();
+    if (seq === devicesLoadSeq) {
+      devicesLoading = false;
+      renderDevicePopover();
+    }
   }
 }
 
 async function switchToDevice(dev) {
   if (!dev || switchingDevice || shuttingDownUdid) return;
   closeDevicePopover();
-  if (current && current.active && hasFrame && current.udid && current.udid === dev.udid) return;
+  const sameHost = !previewActiveHostId || !previewSelectedHostId || previewActiveHostId === previewSelectedHostId;
+  if (sameHost && current && current.active && hasFrame && current.udid && current.udid === dev.udid) return;
   switchingDevice = true;
   pendingSwitchUdid = dev.udid;
   stopHeartbeat();
   resetDeviceVisualState(dev);
   const booting = dev.state !== 'booted' && dev.state !== 'connected';
+  const targetHostRaw = previewDevicesHost || (current && current.host) || 'Local Mac';
+  const targetIsRemote = previewDevicesHost ? previewDevicesIsRemote : isRemoteHostName(targetHostRaw);
+  const targetHostLabel = formatHostBadgeText(targetHostRaw, targetIsRemote);
   const statusMsg = booting
-    ? t('preview.bootingName', { name: dev.name }, 'Booting ' + dev.name + '…')
-    : t('preview.switchingName', { name: dev.name }, 'Switching to ' + dev.name + '…');
+    ? t('preview.bootingOnHost', { name: dev.name, host: targetHostLabel }, 'Booting ' + dev.name + ' on ' + targetHostLabel + '…')
+    : t('preview.switchingOnHost', { name: dev.name, host: targetHostLabel }, 'Switching to ' + dev.name + ' on ' + targetHostLabel + '…');
   toast(statusMsg);
   const connSpan = connectingEl.querySelector('span:last-child');
   if (connSpan) connSpan.textContent = statusMsg;
   syncFrameVisibility();
   titleEl.textContent = dev.name;
+  updateHeaderHostBadge(targetHostRaw, targetIsRemote);
   subEl.textContent = booting ? t('preview.booting', null, 'Booting…') : t('preview.switching', null, 'Switching…');
   emptyEl.style.display = 'none';
   bezelWrapEl.classList.add('visible');
   try {
     const payload = { udid: dev.udid, focusPanel: false, syncDestination: true };
+    if (previewSelectedHostId) payload.envId = previewSelectedHostId;
     if (previewWorkspaceKey) payload.key = previewWorkspaceKey;
     const res = await window.orca.plugin.request('preview.open', payload, { timeoutMs: 85000 });
     switchingDevice = false;
@@ -2873,6 +3362,7 @@ async function shutdownDevice(dev) {
   toast(t('dev.shuttingDown', { name: dev.name }, 'Shutting down ' + dev.name + '…'));
   try {
     const payload = { udid: dev.udid, platform: dev.platform || 'ios' };
+    if (previewSelectedHostId) payload.envId = previewSelectedHostId;
     if (previewWorkspaceKey) payload.key = previewWorkspaceKey;
     const res = await window.orca.plugin.request('simulator.shutdown', payload, { timeoutMs: 25000 });
     if (res && res.ok === false) {
@@ -2880,7 +3370,7 @@ async function shutdownDevice(dev) {
     } else {
       dev.state = 'shutdown';
       toast(t('dev.shutDownDone', { name: dev.name }, 'Shut down ' + dev.name));
-      void loadPreviewDevices(true);
+      void loadPreviewDevices(true, previewSelectedHostId || undefined);
     }
   } catch (e) {
     toast((e && e.message) || t('dev.shutdownFailed', null, 'Could not shut down simulator'));
@@ -2898,14 +3388,71 @@ function toggleDevicePopover(ev) {
   devicePopEl.classList.toggle('show', show);
   btnDevice.classList.toggle('open', show);
   btnDevice.setAttribute('aria-expanded', show ? 'true' : 'false');
-  if (show) void loadPreviewDevices(false);
+  if (show) {
+    previewSelectedHostId = '';
+    devSearchQuery = '';
+    devCategoryFilter = 'all';
+    devSearchInputEl.value = '';
+    devPopListEl.scrollTop = 0;
+    void loadPreviewDevices(false);
+  }
 }
 
 btnDevice.addEventListener('click', toggleDevicePopover);
 btnChooseSim.addEventListener('click', toggleDevicePopover);
 btnDevRefresh.addEventListener('click', (ev) => {
   ev.stopPropagation();
-  void loadPreviewDevices(true);
+  void loadPreviewDevices(true, previewSelectedHostId || undefined);
+});
+devHostTabsEl.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  const tab = ev.target.closest('[data-host-id]');
+  if (!tab) return;
+  const nextId = tab.getAttribute('data-host-id') || '';
+  if (!nextId || (nextId === previewSelectedHostId && !devicesError)) return;
+  devPopListEl.scrollTop = 0;
+  void loadPreviewDevices(false, nextId);
+});
+devSearchInputEl.addEventListener('input', () => {
+  devSearchQuery = devSearchInputEl.value;
+  devPopListEl.scrollTop = 0;
+  renderDevicePopover();
+});
+devSearchInputEl.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') {
+    ev.stopPropagation();
+    if (devSearchQuery) {
+      devSearchQuery = '';
+      devSearchInputEl.value = '';
+      devPopListEl.scrollTop = 0;
+      renderDevicePopover();
+    } else {
+      closeDevicePopover();
+    }
+    return;
+  }
+  if (ev.key === 'Enter' && filteredPreviewDevices.length > 0) {
+    ev.preventDefault();
+    void switchToDevice(filteredPreviewDevices[0]);
+  }
+});
+btnDevSearchClear.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  devSearchQuery = '';
+  devSearchInputEl.value = '';
+  devPopListEl.scrollTop = 0;
+  renderDevicePopover();
+  devSearchInputEl.focus();
+});
+devFilterBarEl.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  const chip = ev.target.closest('[data-dev-cat]');
+  if (!chip) return;
+  const nextCat = chip.getAttribute('data-dev-cat') || 'all';
+  if (nextCat === devCategoryFilter) return;
+  devCategoryFilter = nextCat;
+  devPopListEl.scrollTop = 0;
+  renderDevicePopover();
 });
 devPopListEl.addEventListener('click', (ev) => {
   const powerBtn = ev.target.closest('[data-shutdown-idx]');

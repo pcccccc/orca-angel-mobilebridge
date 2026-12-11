@@ -798,6 +798,23 @@ test('per-env remote discovery, dismissal, auto-setup isolation, bridge.toggle, 
     assert.equal(host.data().settings['remote.bridgeToken'], undefined)
     assert.equal(savedHosts['env-c']?.bridgeUrl, `http://127.0.0.1:${serverB.port}`)
 
+    // Device Preview exposes local + configured remote Macs and lets the switcher browse either host directly.
+    const localPreviewDevs = await worker.request('preview.devices', {})
+    assert.equal(localPreviewDevs.isRemote, false)
+    assert.equal(localPreviewDevs.selectedHostId, 'local')
+    assert.deepEqual(
+      localPreviewDevs.hosts?.map((h) => [h.id, h.isRemote]),
+      [
+        ['local', false],
+        ['env-a', true],
+        ['env-c', true]
+      ]
+    )
+    const remotePreviewDevs = await worker.request('preview.devices', { envId: 'env-a' })
+    assert.equal(remotePreviewDevs.isRemote, true)
+    assert.equal(remotePreviewDevs.selectedHostId, 'env-a')
+    assert.equal(remotePreviewDevs.host, 'mac-a')
+
     // bridge.toggle enables and disables this Mac's local Bridge Server and exposes token/status.
     s = await worker.request('bridge.toggle', { enabled: true })
     assert.equal(s.bridgeServer?.enabled, true)
