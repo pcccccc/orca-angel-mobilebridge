@@ -16,7 +16,9 @@ import {
   createRemoteTerminal,
   findRemoteWorkspace,
   focusRemoteTerminal,
+  isSyntheticWorkspaceId,
   listEnvironments,
+  listEnvironmentWorktrees,
   listOrcaEmulatorDevices,
   listRemoteTerminals,
   openPluginPanel,
@@ -1607,23 +1609,43 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!envId) return null
     if (envId === 'local') {
       const currentFocused = await ensureFocused().catch(() => null)
-      if (currentFocused && !currentFocused.environment) return currentFocused
-      if (lastPreview?.workspace && !lastPreview.workspace.environment) return lastPreview.workspace
-      for (const ws of runWorkspaces.values()) {
-        if (!ws.environment) return ws
+      if (currentFocused && !currentFocused.environment && !isSyntheticWorkspaceId(currentFocused.id)) {
+        return currentFocused
       }
-      return { id: 'local:preview', path: '', name: 'Local Mac' }
+      if (lastPreview?.workspace && !lastPreview.workspace.environment && !isSyntheticWorkspaceId(lastPreview.workspace.id)) {
+        return lastPreview.workspace
+      }
+      for (const ws of runWorkspaces.values()) {
+        if (!ws.environment && !isSyntheticWorkspaceId(ws.id)) return ws
+      }
+      const listed = await orca.host.call('workspace.list').catch(() => ({ workspaces: [] }))
+      const firstLocal = listed.workspaces[0]
+      if (firstLocal) {
+        return {
+          id: firstLocal.id,
+          name: firstLocal.name,
+          branch: firstLocal.branch ?? '',
+          path: firstLocal.path
+        }
+      }
+      return { id: 'local:preview', path: '', name: 'Local Mac', branch: '' }
     }
     const currentFocused = await ensureFocused().catch(() => null)
-    if (currentFocused?.environment?.id === envId) return currentFocused
-    if (lastPreview?.workspace.environment?.id === envId) return lastPreview.workspace
+    if (currentFocused?.environment?.id === envId && !isSyntheticWorkspaceId(currentFocused.id)) {
+      return currentFocused
+    }
+    if (lastPreview?.workspace.environment?.id === envId && !isSyntheticWorkspaceId(lastPreview.workspace.id)) {
+      return lastPreview.workspace
+    }
     for (const ws of runWorkspaces.values()) {
-      if (ws.environment?.id === envId) return ws
+      if (ws.environment?.id === envId && !isSyntheticWorkspaceId(ws.id)) return ws
     }
     const envs = await listEnvironments(false).catch(() => [])
     const matched = envs.find((e) => e.id === envId)
     if (!matched) return null
-    return { id: `remote:${matched.id}`, path: '', name: matched.name, environment: matched }
+    const remoteWorktrees = await listEnvironmentWorktrees(matched, false).catch(() => [])
+    if (remoteWorktrees[0]) return remoteWorktrees[0]
+    return { id: `remote:${matched.id}`, path: '', name: matched.name, branch: '', environment: matched }
   }
 
   async function openPreview(
@@ -1637,6 +1659,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     let workspace: WorkspaceInfo | undefined = envId
       ? (await resolvePreviewWorkspaceForEnv(envId)) ?? undefined
       : undefined
+    if (!workspace && !envId && !runKey && udid && lastPreview?.dest.udid === udid) {
+      workspace = lastPreview.workspace
+    }
     if (!workspace && runKey) {
       workspace = runWorkspaces.get(runKey)
     }
@@ -1652,7 +1677,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     let key = workspace ? keyOf(workspace) : undefined
     let run = key ? runs.get(key) : undefined
-    let config: WorkspaceConfig | undefined = key ? await readConfig(key) : undefined
+    let config: WorkspaceConfig | undefined = key && workspace?.path ? await readConfig(key) : undefined
     let dest: Destination | undefined
 
     if (!workspace) {

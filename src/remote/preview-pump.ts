@@ -91,6 +91,8 @@ export type PreviewStreamPumpOptions = {
   onChunk?: (panelId: string, chunk: PreviewFrameChunk) => void
   onState?: (panelId: string, state: PreviewPanelState) => void
   onExpired?: (target: PreviewTarget) => void
+  /** Base backoff in ms before retrying MJPEG while in snapshot fallback (defaults to 2000ms). */
+  mjpegRetryBaseMs?: number
 }
 
 type CachedFrame = {
@@ -135,13 +137,22 @@ const MIN_CHUNK_CHARS = 64_000
 const MAX_CHUNK_CHARS = 2_000_000
 const FRAME_RING_SIZE = 8
 const IDLE_STOP_MS = 6_000
+const DEFAULT_MJPEG_RETRY_BASE_MS = 2_000
+const MAX_MJPEG_RETRY_MS = 15_000
 const SOI = Buffer.from([0xff, 0xd8])
 const EOI = Buffer.from([0xff, 0xd9])
+
+/** Reads width/height from a PNG IHDR header without decoding pixels. */
+function readPngSize(buf: Buffer): { width: number; height: number } | null {
+  if (buf.length < 24 || buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47) return null
+  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) }
+}
 
 export class PreviewStreamPump {
   private readonly onChunk?: (panelId: string, chunk: PreviewFrameChunk) => void
   private readonly onState?: (panelId: string, state: PreviewPanelState) => void
   private readonly onExpired?: (target: PreviewTarget) => void
+  private readonly mjpegRetryBaseMs: number
 
   private target: PreviewTarget | null = null
   private streamReq: ClientRequest | null = null
@@ -161,7 +172,9 @@ export class PreviewStreamPump {
   private flushTimer: ReturnType<typeof setTimeout> | undefined
   private sharpenTimer: ReturnType<typeof setTimeout> | undefined
   private snapshotTimer: ReturnType<typeof setTimeout> | undefined
+  private mjpegRetryTimer: ReturnType<typeof setTimeout> | undefined
   private h264PosterTimer: ReturnType<typeof setTimeout> | undefined
+  private mjpegRetryCount = 0
   private snapshotInFlight = false
   private lastSnapAt = 0
   private streamStartedAt = 0
@@ -177,6 +190,7 @@ export class PreviewStreamPump {
     this.onChunk = options.onChunk
     this.onState = options.onState
     this.onExpired = options.onExpired
+    this.mjpegRetryBaseMs = Math.max(20, options.mjpegRetryBaseMs ?? DEFAULT_MJPEG_RETRY_BASE_MS)
   }
 
   private prefersH264(): boolean {
@@ -197,6 +211,7 @@ export class PreviewStreamPump {
     this.h264Gop = []
     this.h264Disabled = false
     this.h264EmittedCount = 0
+    this.mjpegRetryCount = 0
     this.lastRawFrame = null
     this.lastError = undefined
     this.mode = target ? (this.prefersH264() ? 'h264' : target.hasMjpeg ? 'mjpeg' : 'snapshot') : 'mjpeg'
@@ -283,6 +298,19 @@ export class PreviewStreamPump {
         const stale = this.streamReq
         this.streamReq = null
         stale.destroy()
+      }
+      if (reset && this.mode === 'snapshot' && (this.prefersH264() || this.target.hasMjpeg)) {
+        if (this.snapshotTimer) {
+          clearTimeout(this.snapshotTimer)
+          this.snapshotTimer = undefined
+        }
+        if (this.mjpegRetryTimer) {
+          clearTimeout(this.mjpegRetryTimer)
+          this.mjpegRetryTimer = undefined
+        }
+        this.mjpegRetryCount = 0
+        this.lastRawFrame = null
+        this.mode = this.prefersH264() ? 'h264' : 'mjpeg'
       }
       if (!this.streamReq && !this.snapshotTimer) {
         if (this.prefersH264()) this.mode = 'h264'
@@ -752,14 +780,25 @@ export class PreviewStreamPump {
       }
       if ((res.statusCode ?? 500) >= 400) {
         res.resume()
-        this.streamReq = null
+        if (this.streamReq === req) this.streamReq = null
         this.mode = 'snapshot'
         this.notifyWaiters()
-        if (this.hasLiveSubscribers()) this.startSnapshotLoop()
+        this.notifySubscribersState()
+        if (this.hasLiveSubscribers()) {
+          this.startSnapshotLoop()
+          this.scheduleMjpegRetry()
+        }
         return
       }
+      const recoveredFromSnapshot = this.mjpegRetryCount > 0 || this.mode !== 'mjpeg'
       this.mode = 'mjpeg'
+      this.mjpegRetryCount = 0
+      if (this.mjpegRetryTimer) {
+        clearTimeout(this.mjpegRetryTimer)
+        this.mjpegRetryTimer = undefined
+      }
       this.lastError = undefined
+      if (recoveredFromSnapshot) this.notifySubscribersState()
       let buf: Buffer = Buffer.alloc(0)
       res.on('data', (chunk: Buffer) => {
         buf = buf.length ? Buffer.concat([buf, chunk]) : chunk
@@ -853,9 +892,32 @@ export class PreviewStreamPump {
       this.mode = 'snapshot'
       this.notifyWaiters()
       this.notifySubscribersState()
-      if (this.hasLiveSubscribers()) this.startSnapshotLoop()
+      if (this.hasLiveSubscribers()) {
+        this.startSnapshotLoop()
+        this.scheduleMjpegRetry()
+      }
     })
     req.end()
+  }
+
+  private scheduleMjpegRetry(): void {
+    if (this.mjpegRetryTimer || !this.target?.hasMjpeg || this.mode !== 'snapshot' || !this.hasLiveSubscribers()) {
+      return
+    }
+    const delay = Math.min(MAX_MJPEG_RETRY_MS, this.mjpegRetryBaseMs * Math.pow(2, Math.min(this.mjpegRetryCount, 3)))
+    this.mjpegRetryCount++
+    this.mjpegRetryTimer = setTimeout(() => {
+      this.mjpegRetryTimer = undefined
+      if (!this.target?.hasMjpeg || this.mode !== 'snapshot' || !this.hasLiveSubscribers()) return
+      if (this.snapshotTimer) {
+        clearTimeout(this.snapshotTimer)
+        this.snapshotTimer = undefined
+      }
+      this.mode = 'mjpeg'
+      this.lastRawFrame = null
+      this.startMjpegStream()
+    }, delay)
+    ;(this.mjpegRetryTimer as { unref?: () => void }).unref?.()
   }
 
   private startSnapshotLoop(): void {
@@ -883,15 +945,21 @@ export class PreviewStreamPump {
   }
 
   private async fetchSnapshotFrame(): Promise<void> {
-    if (!this.target) return
+    const startedTarget = this.target
+    if (!startedTarget) return
+    const modeAtStart = this.mode
     const since = Date.now() - this.lastSnapAt
     if (since < 280) {
       await new Promise((r) => setTimeout(r, 280 - since))
     }
+    if (this.target !== startedTarget || this.mode !== modeAtStart) return
     this.lastSnapAt = Date.now()
-    const res = await fetch(`${this.target.previewUrl}/frame.png?t=${Date.now()}`, {
-      signal: AbortSignal.timeout(8_000)
-    })
+    const sep = startedTarget.previewUrl.includes('?') ? '&' : '?'
+    const res = await fetch(
+      `${startedTarget.previewUrl}/frame.png${sep}format=jpeg&q=${encodeURIComponent(this.scaler.quality())}&t=${Date.now()}`,
+      { signal: AbortSignal.timeout(8_000) }
+    )
+    if (this.target !== startedTarget || this.mode !== modeAtStart) return
     if (res.status === 404 || res.status === 410) {
       this.handleExpiredSession()
       return
@@ -901,8 +969,49 @@ export class PreviewStreamPump {
       throw new Error(data.error || `Snapshot failed (HTTP ${res.status})`)
     }
     const bytes = Buffer.from(await res.arrayBuffer())
+    if (this.target !== startedTarget || this.mode !== modeAtStart || bytes.length === 0) return
+    if (
+      this.frames.size > 0 &&
+      this.lastRawFrame &&
+      this.lastRawFrame.length === bytes.length &&
+      this.lastRawFrame.equals(bytes)
+    ) {
+      this.lastError = undefined
+      return
+    }
+    this.lastRawFrame = bytes
+    const isFoldable = Boolean(startedTarget.platform === 'ios' && /\bduo\b|\bfold\b/i.test(startedTarget.deviceName))
+    const duoHeaderRaw = res.headers.get('x-duo-inner')
+    const duoHeader = duoHeaderRaw === '1' ? true : duoHeaderRaw === '0' ? false : undefined
+    const isJpeg = bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8
+    const dim = isFoldable && duoHeader === undefined ? (isJpeg ? readJpegSize(bytes) : readPngSize(bytes)) : null
+    const duoInner = duoHeader !== undefined ? duoHeader : Boolean(dim && Math.max(dim.width, dim.height) >= 2400)
+    if (isFoldable && (duoHeader !== undefined || dim) && Date.now() >= this.foldPendingUntil) {
+      if (!duoInner && this.hingeAngle > 15) this.hingeAngle = 0
+      else if (duoInner && this.hingeAngle <= 15) this.hingeAngle = 180
+    }
     this.lastError = undefined
-    this.pushFrame(bytes.toString('base64'), 'image/png', 'snapshot')
+    const remoteScaled = /^1$/i.test(res.headers.get('x-scaled') ?? '')
+    if (remoteScaled || !this.scaler.shouldScale(bytes)) {
+      this.pushFrame(bytes.toString('base64'), isJpeg ? 'image/jpeg' : 'image/png', 'snapshot', duoInner)
+      return
+    }
+    await new Promise<void>((resolveScaled) => {
+      let settled = false
+      const finish = (ready: Buffer) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        if (this.target === startedTarget && this.mode === modeAtStart) {
+          const readyJpeg = ready.length >= 2 && ready[0] === 0xff && ready[1] === 0xd8
+          this.pushFrame(ready.toString('base64'), readyJpeg ? 'image/jpeg' : 'image/png', 'snapshot', duoInner)
+        }
+        resolveScaled()
+      }
+      const timer = setTimeout(() => finish(bytes), 1_500)
+      ;(timer as { unref?: () => void }).unref?.()
+      this.scaler.submit(bytes, finish)
+    })
   }
 
   /** Pull fallback kept for direct callers / tests; live panel uses push via `subscribe`. */
@@ -1108,6 +1217,10 @@ export class PreviewStreamPump {
     if (this.snapshotTimer) {
       clearTimeout(this.snapshotTimer)
       this.snapshotTimer = undefined
+    }
+    if (this.mjpegRetryTimer) {
+      clearTimeout(this.mjpegRetryTimer)
+      this.mjpegRetryTimer = undefined
     }
     if (this.h264PosterTimer) {
       clearTimeout(this.h264PosterTimer)

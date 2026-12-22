@@ -15,6 +15,12 @@ type OrcaJsonEnvelope<T> = {
 
 const WORKTREE_SELECTOR_RE = /^(?:id|identity|folder|path|name|branch|issue):/
 
+/** True for empty or placeholder preview workspace IDs that must not be passed as `--worktree`. */
+export function isSyntheticWorkspaceId(workspaceId?: string): boolean {
+  const trimmed = (workspaceId ?? '').trim()
+  return !trimmed || trimmed === 'local:preview' || trimmed.startsWith('remote:')
+}
+
 /** Formats a workspace ID as a valid Orca `--worktree` selector without double-prefixing
  *  already-qualified IDs like `identity:wt2:local:...` or `folder:...`. */
 export function worktreeSelector(workspaceId: string): string {
@@ -470,20 +476,35 @@ export async function activateRemoteWorkspace(envId: string, workspaceId: string
 /** Attaches a simulator, emulator or Android phone to Orca's live Emulator pane (local or remote). */
 export async function attachEmulator(options: {
   device: string
-  workspaceId: string
+  workspaceId?: string
   envId?: string
   focus?: boolean
 }): Promise<{ attached: boolean; message?: string }> {
   if (process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI === '1') {
     return { attached: true, message: 'Skipped in test mode' }
   }
-  const args = ['emulator', 'attach', options.device, '--worktree', worktreeSelector(options.workspaceId)]
-  if (options.envId) args.push('--environment', options.envId)
-  if (options.focus !== false) args.push('--focus')
+  const useWorktree = !isSyntheticWorkspaceId(options.workspaceId)
+  const buildArgs = (withWorktree: boolean): string[] => {
+    const args = ['emulator', 'attach', options.device]
+    if (withWorktree && options.workspaceId) {
+      args.push('--worktree', worktreeSelector(options.workspaceId))
+    }
+    if (options.envId) args.push('--environment', options.envId)
+    if (options.focus !== false) args.push('--focus')
+    return args
+  }
   try {
-    await runOrcaJson(args, 45_000)
+    await runOrcaJson(buildArgs(useWorktree), 45_000)
     return { attached: true }
   } catch (e) {
+    if (useWorktree) {
+      try {
+        await runOrcaJson(buildArgs(false), 45_000)
+        return { attached: true }
+      } catch {
+        // Fall through to original error message.
+      }
+    }
     return { attached: false, message: (e as Error).message }
   }
 }

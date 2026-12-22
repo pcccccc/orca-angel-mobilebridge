@@ -15,7 +15,7 @@ import {
 import { homedir, hostname } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { exec } from '../exec'
-import { resolveOrcaBinary, worktreeSelector } from '../orca-cli'
+import { isSyntheticWorkspaceId, resolveOrcaBinary, worktreeSelector } from '../orca-cli'
 import {
   findProjects,
   isSafeDeviceId,
@@ -187,21 +187,26 @@ function execBinary(file: string, args: string[], timeoutMs = 10_000): Promise<B
   })
 }
 
+/** Builds the Orca CLI device target flags. Omitting `--worktree` when targeting an explicit
+ *  device UDID avoids `selector_not_found` errors for cross-host preview sessions. */
+export function buildEmulatorDeviceScope(udid: string): string[] {
+  return ['--device', udid, '--json']
+}
+
 /** Attaches the simulator/emulator on this host via `orca emulator attach` and returns its local streamUrl. */
 async function attachLocalEmulatorStream(
   udid: string,
-  workspaceId: string
+  workspaceId?: string,
+  log?: (message: string) => void
 ): Promise<{ attached: boolean; streamUrl?: string; message?: string }> {
   if (process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI === '1') {
     return { attached: true }
   }
   const orcaBin = resolveOrcaBinary()
-  try {
-    const { stdout } = await exec(
-      orcaBin,
-      ['emulator', 'attach', udid, '--worktree', worktreeSelector(workspaceId), '--json'],
-      { timeoutMs: 75_000 }
-    )
+  const runAttach = async (
+    args: string[]
+  ): Promise<{ attached: boolean; streamUrl?: string; message?: string }> => {
+    const { stdout } = await exec(orcaBin, args, { timeoutMs: 75_000 })
     const start = stdout.indexOf('{')
     if (start >= 0) {
       const parsed = JSON.parse(stdout.slice(start)) as {
@@ -218,23 +223,44 @@ async function attachLocalEmulatorStream(
       return { attached: false, message: parsed.error?.message }
     }
     return { attached: true }
-  } catch (e) {
-    // Check if an existing helper session is already streaming for this UDID.
-    try {
-      const { stdout } = await exec(orcaBin, ['emulator', 'list', '--worktree', 'all', '--json'], { timeoutMs: 8_000 })
-      const start = stdout.indexOf('{')
-      if (start >= 0) {
-        const parsed = JSON.parse(stdout.slice(start)) as {
-          result?: { sessions?: { deviceUdid?: string; streamUrl?: string }[] }
-        }
-        const hit = parsed.result?.sessions?.find((s) => s.deviceUdid === udid && s.streamUrl)
-        if (hit?.streamUrl) return { attached: true, streamUrl: hit.streamUrl }
-      }
-    } catch {
-      // Ignore fallback lookup failure.
-    }
-    return { attached: false, message: (e as Error).message }
   }
+
+  const useWorktree = !isSyntheticWorkspaceId(workspaceId)
+  const attempts: string[][] = useWorktree
+    ? [
+        ['emulator', 'attach', udid, '--worktree', worktreeSelector(workspaceId!), '--json'],
+        ['emulator', 'attach', udid, '--json']
+      ]
+    : [['emulator', 'attach', udid, '--json']]
+
+  let lastError: string | undefined
+  for (const args of attempts) {
+    try {
+      const res = await runAttach(args)
+      if (res.attached && isHttpStreamUrl(res.streamUrl)) return res
+      if (res.attached && args === attempts[attempts.length - 1]) return res
+      lastError = res.message
+    } catch (e) {
+      lastError = (e as Error).message
+    }
+  }
+
+  // Check if an existing helper session is already streaming for this UDID.
+  try {
+    const { stdout } = await exec(orcaBin, ['emulator', 'list', '--worktree', 'all', '--json'], { timeoutMs: 8_000 })
+    const start = stdout.indexOf('{')
+    if (start >= 0) {
+      const parsed = JSON.parse(stdout.slice(start)) as {
+        result?: { sessions?: { deviceUdid?: string; streamUrl?: string }[] }
+      }
+      const hit = parsed.result?.sessions?.find((s) => s.deviceUdid === udid && s.streamUrl)
+      if (hit?.streamUrl) return { attached: true, streamUrl: hit.streamUrl }
+    }
+  } catch {
+    // Ignore fallback lookup failure.
+  }
+  if (lastError) log?.(`preview attach ${udid} failed: ${lastError}`)
+  return { attached: false, message: lastError }
 }
 
 function isHttpStreamUrl(url: string | undefined): url is string {
@@ -583,6 +609,13 @@ class AndroidShellInputPool {
   }
 }
 
+const activeDisplayByUdid = new Map<string, string>()
+
+function clearActiveDisplayCache(udid?: string): void {
+  if (!udid) activeDisplayByUdid.clear()
+  else activeDisplayByUdid.delete(udid)
+}
+
 async function captureFramePng(session: PreviewSession): Promise<Buffer> {
   if (session.platform === 'android') {
     const adb = join(sdkDir(), 'platform-tools/adb')
@@ -591,16 +624,34 @@ async function captureFramePng(session: PreviewSession): Promise<Buffer> {
   }
   const tmpFile = join(await workDir(), `frame-${randomBytes(6).toString('hex')}.png`)
   try {
+    // Foldable simulators (iPhone Duo) have two displays and require `--display=<id>`.
+    // Reuse the last active display so snapshot fallback takes 1 simctl call instead of 3.
+    const cachedDisplay = activeDisplayByUdid.get(session.udid)
+    if (cachedDisplay) {
+      try {
+        await exec(
+          'xcrun',
+          ['simctl', 'io', session.udid, 'screenshot', `--display=${cachedDisplay}`, '--type=png', tmpFile],
+          { timeoutMs: 10_000 }
+        )
+        const data = await readFile(tmpFile)
+        // Inactive displays render solid black (~10-15 KB PNG); re-probe all displays if suspiciously tiny.
+        if (data.length >= 25_000) return data
+        activeDisplayByUdid.delete(session.udid)
+      } catch {
+        activeDisplayByUdid.delete(session.udid)
+      }
+    }
     try {
       await exec('xcrun', ['simctl', 'io', session.udid, 'screenshot', '--type=png', tmpFile], { timeoutMs: 10_000 })
     } catch (e) {
-      // Foldable simulators (iPhone Duo) have two displays and require `--display=<id>`.
       // Try all reported displays and pick the largest PNG (inactive displays render solid black).
       const err = e as Error & { stderr?: string; stdout?: string }
       const msg = `${err.stderr ?? ''}\n${err.stdout ?? ''}\n${err.message ?? ''}`
       const displays = [...new Set([...msg.matchAll(/--display=(\S+)/g)].map((m) => m[1]!).filter(Boolean))]
       if (!displays.length) throw e
       let best: Buffer | null = null
+      let bestDisplay: string | undefined
       for (const id of displays) {
         try {
           await exec(
@@ -609,12 +660,16 @@ async function captureFramePng(session: PreviewSession): Promise<Buffer> {
             { timeoutMs: 10_000 }
           )
           const data = await readFile(tmpFile)
-          if (!best || data.length > best.length) best = data
+          if (!best || data.length > best.length) {
+            best = data
+            bestDisplay = id
+          }
         } catch {
           // Try next display.
         }
       }
       if (!best) throw e
+      if (bestDisplay) activeDisplayByUdid.set(session.udid, bestDisplay)
       return best
     }
     return await readFile(tmpFile)
@@ -682,11 +737,9 @@ async function unblockIosSimulatorInput(session: PreviewSession): Promise<void> 
     timeoutMs: 10_000
   })
   const orcaBin = resolveOrcaBinary()
-  await exec(
-    orcaBin,
-    ['emulator', 'kill', '--device', session.udid, '--worktree', worktreeSelector(session.workspaceId), '--json'],
-    { timeoutMs: 10_000 }
-  ).catch(() => undefined)
+  await exec(orcaBin, ['emulator', 'kill', ...buildEmulatorDeviceScope(session.udid)], {
+    timeoutMs: 10_000
+  }).catch(() => undefined)
   const reattached = await attachLocalEmulatorStream(session.udid, session.workspaceId)
   if (reattached.streamUrl) session.streamUrl = reattached.streamUrl
 }
@@ -756,7 +809,7 @@ const TVOS_KEY_TO_BUTTON: Record<string, string> = {
 
 async function dispatchPreviewInput(session: PreviewSession, body: Record<string, unknown>): Promise<void> {
   const orcaBin = resolveOrcaBinary()
-  const scope = ['--device', session.udid, '--worktree', worktreeSelector(session.workspaceId), '--json']
+  const scope = buildEmulatorDeviceScope(session.udid)
   const cliDisabled = process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI === '1'
   const runOrca = (args: string[]) => (cliDisabled ? Promise.resolve() : runOrcaEmulatorCmd(orcaBin, args, 10_000))
   const action = String(body.action ?? '')
@@ -876,6 +929,7 @@ async function dispatchPreviewInput(session: PreviewSession, body: Record<string
     if (!Number.isFinite(rawAngle)) throw Object.assign(new Error('Invalid fold angle'), { status: 400 })
     const deg = Math.round(Math.max(0, Math.min(180, rawAngle)))
     clearIosSoftDeleteCache(session.udid)
+    clearActiveDisplayCache(session.udid)
     if (!cliDisabled) {
       await runOrcaEmulatorCmd(orcaBin, ['emulator', 'exec', '--command', `fold ${deg}`, ...scope], 18_000)
     }
@@ -931,7 +985,7 @@ async function detectIosSimulatorOrientation(
     const orcaBin = resolveOrcaBinary()
     await runOrcaEmulatorCmd(
       orcaBin,
-      ['emulator', 'rotate', 'landscape_right', '--device', session.udid, '--worktree', worktreeSelector(session.workspaceId), '--json'],
+      ['emulator', 'rotate', 'landscape_right', ...buildEmulatorDeviceScope(session.udid)],
       8_000
     ).catch(() => undefined)
     return 'landscape_right'
@@ -958,10 +1012,42 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
   const androidShellInput = new AndroidShellInputPool()
   const ownedPids = new Set<number>()
   let boundPort = config.port
+  let snapshotScaler: JpegScaler | null = null
+  let snapshotScaleChain: Promise<void> = Promise.resolve()
   // Pre-compile the native macOS ImageIO scaler once in the background so streams start hot.
   const warmupScaler = new JpegScaler()
   warmupScaler.warmup()
   warmupScaler.close()
+
+  async function scaleSnapshotToJpeg(png: Buffer, quality: PreviewQuality): Promise<Buffer | null> {
+    if (quality === 'full' || process.platform !== 'darwin' || process.env.ANGEL_MOBILEBRIDGE_DISABLE_SCALER === '1') {
+      return null
+    }
+    let result: Buffer | null = null
+    const task = snapshotScaleChain.then(async () => {
+      if (!snapshotScaler) {
+        snapshotScaler = new JpegScaler()
+        activeScalers.add(snapshotScaler)
+      }
+      snapshotScaler.setQuality(quality)
+      if (!(await snapshotScaler.ready())) return
+      if (!snapshotScaler.shouldScale(png)) return
+      const out = await new Promise<Buffer | null>((resolveOut) => {
+        const timer = setTimeout(() => resolveOut(null), 1_500)
+        ;(timer as { unref?: () => void }).unref?.()
+        snapshotScaler!.submit(png, (scaled) => {
+          clearTimeout(timer)
+          resolveOut(scaled)
+        })
+      })
+      if (out && out.length > 100 && out[0] === 0xff && out[1] === 0xd8) {
+        result = out
+      }
+    })
+    snapshotScaleChain = task.catch(() => undefined)
+    await task.catch(() => undefined)
+    return result
+  }
 
   function pruneSessions(): void {
     const cutoff = Date.now() - PREVIEW_TTL_MS
@@ -976,6 +1062,7 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
     }
     orientationByUdid.delete(udid)
     clearIosSoftDeleteCache(udid)
+    clearActiveDisplayCache(udid)
     androidShellInput.evict(udid)
   }
 
@@ -1179,15 +1266,17 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
       }
       case 'preview.prepare': {
         const req = params as unknown as RemotePreviewRequest
-        if (!req.udid || !req.workspaceId) {
-          throw Object.assign(new Error('udid and workspaceId are required'), { status: 400 })
+        if (!req.udid) {
+          throw Object.assign(new Error('udid is required'), { status: 400 })
         }
-        const attached = await attachLocalEmulatorStream(req.udid, req.workspaceId)
+        const workspaceId = isSyntheticWorkspaceId(req.workspaceId) ? '' : req.workspaceId.trim()
+        const normalizedReq: RemotePreviewRequest = { ...req, workspaceId }
+        const attached = await attachLocalEmulatorStream(req.udid, workspaceId, config.log)
         const httpStreamUrl = isHttpStreamUrl(attached.streamUrl) ? attached.streamUrl : undefined
         const androidReady =
           req.platform === 'android' && (attached.attached || (await isAndroidDeviceOnline(req.udid)))
         const isAttached = attached.attached || Boolean(httpStreamUrl) || androidReady
-        const session = findOrCreateSession(req, httpStreamUrl, isAttached)
+        const session = findOrCreateSession(normalizedReq, httpStreamUrl, isAttached)
         const orientation = isAttached
           ? await detectIosSimulatorOrientation(session, orientationByUdid.get(session.udid))
           : undefined
@@ -1480,11 +1569,12 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
     }
     const tryReattachOrFail = (status: number, error: string) => {
       if (!allowReattach || res.headersSent || res.destroyed) {
+        config.log?.(`preview stream ${session.udid} failed (${status}): ${error}`)
         if (!res.headersSent) sendJson(res, status, { ok: false, error })
         else res.end()
         return
       }
-      void attachLocalEmulatorStream(session.udid, session.workspaceId)
+      void attachLocalEmulatorStream(session.udid, session.workspaceId, config.log)
         .then((reattached) => {
           if (res.destroyed) return
           if (isHttpStreamUrl(reattached.streamUrl)) {
@@ -1492,6 +1582,7 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
             proxyMjpegStream(session, res, quality, false)
             return
           }
+          config.log?.(`preview stream ${session.udid} reattach unavailable (${status}): ${reattached.message || error}`)
           if (!res.headersSent) sendJson(res, status, { ok: false, error })
         })
         .catch(() => {
@@ -1736,12 +1827,20 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
 
     if (sub === 'frame.png' && req.method === 'GET') {
       const png = await captureFramePng(session)
+      const isFoldable = session.platform === 'ios' && /\bduo\b|\bfold\b/i.test(session.name)
+      const dim = isFoldable ? readPngSize(png) : null
+      const duoInner = Boolean(dim && Math.max(dim.width, dim.height) >= 2400)
+      const wantJpeg = url.searchParams.get('format') === 'jpeg'
+      const scaled = wantJpeg ? await scaleSnapshotToJpeg(png, parseStreamQuality(url.searchParams.get('q'))) : null
+      const body = scaled ?? png
       res.writeHead(200, {
-        'content-type': 'image/png',
+        'content-type': scaled ? 'image/jpeg' : 'image/png',
         'cache-control': 'no-store',
-        'content-length': png.length
+        'content-length': body.length,
+        ...(scaled ? { 'x-scaled': '1' } : {}),
+        ...(isFoldable && dim ? { 'x-duo-inner': duoInner ? '1' : '0' } : {})
       })
-      res.end(png)
+      res.end(body)
       return true
     }
 
@@ -1853,6 +1952,8 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
       activeH264Procs.clear()
       androidShellInput.closeAll()
       clearIosSoftDeleteCache()
+      clearActiveDisplayCache()
+      snapshotScaler = null
       previewSessions.clear()
       return new Promise((resolveClose) => {
         server.closeAllConnections?.()

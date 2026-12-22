@@ -6,12 +6,13 @@ import { join } from 'node:path'
 import vm from 'node:vm'
 import { assert, test } from 'orca/testing'
 import { installCliSymlink, parseRequest, removeCliSymlink } from '../cli'
-import { REMOTE_BRIDGE_ENABLE_CMD } from '../orca-cli'
+import { REMOTE_BRIDGE_ENABLE_CMD, isSyntheticWorkspaceId } from '../orca-cli'
 import { isSafeDeviceId } from '../platforms'
 import { workDir } from '../platforms/runner'
 import { BridgeClient } from './bridge-client'
 import {
   buildAndroidTextShellCommands,
+  buildEmulatorDeviceScope,
   findIosKeyboardDeleteCoords,
   isServeSimAscii,
   startBridgeServer
@@ -1302,5 +1303,196 @@ test('Bridge preview /input handles live key actions across Android, iOS, and tv
     await server.close()
     if (prevDisable === undefined) delete process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI
     else process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI = prevDisable
+  }
+})
+
+test('Bridge preview strips synthetic workspaceId, omits --worktree on device input, and retries attach without --worktree', async () => {
+  assert.equal(isSyntheticWorkspaceId(''), true)
+  assert.equal(isSyntheticWorkspaceId('local:preview'), true)
+  assert.equal(isSyntheticWorkspaceId('remote:00000000-0000-4000-8000-000000000001'), true)
+  assert.equal(isSyntheticWorkspaceId('real-wt-123'), false)
+  assert.deepEqual(buildEmulatorDeviceScope('SIM-123'), ['--device', 'SIM-123', '--json'])
+
+  const tempRoot = await mkdtemp(join(tmpdir(), 'mobilebridge-orca-cli-mock-'))
+  const logFile = join(tempRoot, 'orca-args.log')
+  const mockOrca = join(tempRoot, 'mock-orca.sh')
+  await writeFile(
+    mockOrca,
+    `#!/bin/sh
+echo "$*" >> ${JSON.stringify(logFile)}
+case "$*" in
+  *"--worktree id:stale-wt"*)
+    echo '{"ok":false,"error":{"code":"selector_not_found","message":"Worktree not found"}}'
+    exit 1
+    ;;
+  *"emulator attach"*)
+    echo '{"ok":true,"result":{"attached":true,"info":{"streamUrl":"http://127.0.0.1:3100/helper/SIM-CROSS/stream.mjpeg"}}}'
+    exit 0
+    ;;
+  *"emulator tap"*)
+    echo '{"ok":true,"result":{"ok":true}}'
+    exit 0
+    ;;
+  *)
+    echo '{"ok":true,"result":{}}'
+    exit 0
+    ;;
+esac
+`,
+    { mode: 0o755 }
+  )
+  const prevDisable = process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI
+  const prevCli = process.env.ORCA_CLI_COMMAND
+  delete process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI
+  process.env.ORCA_CLI_COMMAND = mockOrca
+  const token = 'cross-host-preview-tok'
+  const server = await startBridgeServer({ bind: '127.0.0.1', port: 0, token })
+  const client = new BridgeClient(server.address, token)
+  try {
+    // 1) Synthetic cross-host workspaceId (`remote:...`) attaches and taps without passing `--worktree`.
+    const synthPrep = await client.preparePreview({
+      udid: 'SIM-CROSS',
+      workspaceId: 'remote:env-remote-1',
+      name: 'iPhone 18 Pro',
+      platform: 'ios',
+      osFamily: 'ios'
+    })
+    assert.equal(synthPrep.attached, true)
+    assert.equal(synthPrep.hasMjpeg, true)
+
+    const tapRes = await rawHttp(server.port, {
+      method: 'POST',
+      path: `${new URL(synthPrep.previewUrl).pathname}/input`,
+      headers: { host: `127.0.0.1:${server.port}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'tap', x: 0.5, y: 0.5 })
+    })
+    assert.equal(tapRes.status, 200)
+
+    // 2) Stale real workspaceId retries attach without `--worktree` and still returns live MJPEG.
+    const stalePrep = await client.preparePreview({
+      udid: 'SIM-STALE',
+      workspaceId: 'stale-wt',
+      name: 'iPhone 18 Pro',
+      platform: 'ios',
+      osFamily: 'ios'
+    })
+    assert.equal(stalePrep.attached, true)
+    assert.equal(stalePrep.hasMjpeg, true)
+
+    // 3) Empty workspaceId is accepted too.
+    const emptyPrep = await client.preparePreview({
+      udid: 'SIM-EMPTY',
+      workspaceId: '',
+      name: 'iPhone 18 Pro',
+      platform: 'ios',
+      osFamily: 'ios'
+    })
+    assert.equal(emptyPrep.attached, true)
+
+    const lines = (await readFile(logFile, 'utf8')).trim().split('\n')
+    assert.ok(lines.some((l) => l === 'emulator attach SIM-CROSS --json'), `unexpected attach args: ${lines.join(' | ')}`)
+    assert.ok(lines.some((l) => l === 'emulator tap 0.5 0.5 --device SIM-CROSS --json'), `unexpected tap args: ${lines.join(' | ')}`)
+    assert.ok(lines.some((l) => l === 'emulator attach SIM-STALE --worktree id:stale-wt --json'))
+    assert.ok(lines.some((l) => l === 'emulator attach SIM-STALE --json'))
+    assert.ok(!lines.some((l) => l.includes('remote:env-remote-1')), 'synthetic workspaceId must never reach orca CLI')
+  } finally {
+    await server.close()
+    if (prevDisable === undefined) delete process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI
+    else process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI = prevDisable
+    if (prevCli === undefined) delete process.env.ORCA_CLI_COMMAND
+    else process.env.ORCA_CLI_COMMAND = prevCli
+    await rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('PreviewStreamPump recovers MJPEG from snapshot fallback and detects Duo inner PNG snapshots', async () => {
+  const makePng = (width: number, height: number, fill: number) => {
+    const buf = Buffer.alloc(128, fill)
+    buf[0] = 0x89
+    buf[1] = 0x50
+    buf[2] = 0x4e
+    buf[3] = 0x47
+    buf[4] = 0x0d
+    buf[5] = 0x0a
+    buf[6] = 0x1a
+    buf[7] = 0x0a
+    buf.writeUInt32BE(width, 16)
+    buf.writeUInt32BE(height, 20)
+    return buf
+  }
+  const makeJpeg = (seed: number) => {
+    const b = Buffer.alloc(140, seed)
+    b[0] = 0xff
+    b[1] = 0xd8
+    b[b.length - 2] = 0xff
+    b[b.length - 1] = 0xd9
+    return b
+  }
+
+  let streamAttempts = 0
+  let snapshotHits = 0
+  const server = createServer((req, res) => {
+    if (req.url?.startsWith('/preview/recover/stream')) {
+      streamAttempts++
+      if (streamAttempts === 1) {
+        res.writeHead(502, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ ok: false, error: 'transient upstream blip' }))
+        return
+      }
+      res.writeHead(200, { 'content-type': 'multipart/x-mixed-replace; boundary=frame' })
+      const jpg = makeJpeg(22)
+      res.write(`--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpg.length}\r\nX-Scaled: 1\r\nX-Duo-Inner: 1\r\n\r\n`)
+      res.write(jpg)
+      res.write('\r\n')
+      return
+    }
+    if (req.url?.startsWith('/preview/recover/frame.png')) {
+      snapshotHits++
+      // Unfolded iPhone Duo inner screen PNG (2853x2007) without X-Duo-Inner header (tests IHDR fallback).
+      const png = makePng(2853, 2007, snapshotHits)
+      res.writeHead(200, { 'content-type': 'image/png', 'content-length': png.length })
+      res.end(png)
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const port = (server.address() as { port: number }).port
+  const chunks: PreviewFrameChunk[] = []
+  const states: string[] = []
+  const pump = new PreviewStreamPump({
+    mjpegRetryBaseMs: 120,
+    onChunk: (_p, c) => chunks.push(c),
+    onState: (_p, s) => {
+      if (s.mode) states.push(s.mode)
+    }
+  })
+  try {
+    pump.setTarget({
+      previewUrl: `http://127.0.0.1:${port}/preview/recover`,
+      hasMjpeg: true,
+      deviceName: 'iPhone Duo',
+      host: '192.0.2.10',
+      platform: 'ios',
+      udid: 'DUO-RECOVER',
+      workspaceId: ''
+    })
+    pump.subscribe('panel-rec', true, true)
+    // Wait until snapshot frame arrives first, then automatic MJPEG retry recovers the live stream.
+    for (let i = 0; i < 60 && !chunks.some((c) => c.mode === 'mjpeg'); i++) {
+      await new Promise((r) => setTimeout(r, 25))
+    }
+    const snapChunk = chunks.find((c) => c.mode === 'snapshot')
+    const mjpegChunk = chunks.find((c) => c.mode === 'mjpeg')
+    assert.ok(snapChunk, 'expected initial snapshot fallback frame')
+    assert.equal(snapChunk.duoInner, true, 'iPhone Duo inner PNG dimensions should set duoInner=true')
+    assert.ok(mjpegChunk, `expected automatic recovery back to MJPEG (attempts=${streamAttempts}, states=${states.join(',')})`)
+    assert.equal(pump.state().mode, 'mjpeg')
+    assert.equal(pump.state().hingeAngle, 180)
+    assert.ok(streamAttempts >= 2)
+  } finally {
+    pump.close()
+    await new Promise<void>((r) => server.close(() => r()))
   }
 })

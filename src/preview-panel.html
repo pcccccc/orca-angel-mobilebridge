@@ -2584,6 +2584,7 @@ async function refreshState(forceAttach) {
       subEl.textContent = t('preview.connecting', null, 'Connecting…');
       const payload = { focusPanel: false };
       if (current && current.udid) payload.udid = current.udid;
+      if (previewActiveHostId) payload.envId = previewActiveHostId;
       if (previewWorkspaceKey) payload.key = previewWorkspaceKey;
       await window.orca.plugin.request('preview.open', payload, { timeoutMs: 85000 });
     }
