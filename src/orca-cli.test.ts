@@ -3,10 +3,13 @@ import {
   REMOTE_BRIDGE_ENABLE_CMD,
   SENTINEL_DONE_RE,
   SENTINEL_NOCLI_RE,
+  isBotFolderWorkspace,
+  isSyntheticWorkspaceId,
   parseBridgeEnableOutput,
   parseEnvironmentHost,
   parseOrcaEmulatorDevices,
   parseOrcaErrorOutput,
+  rankBotTargetOptions,
   worktreeSelector
 } from './orca-cli'
 
@@ -128,4 +131,54 @@ test('REMOTE_BRIDGE_ENABLE_CMD never triggers sentinel regexes on PTY command ec
   )
   assert.equal(parsed.token, 'demo_Tok_AbCdEf123456')
   assert.equal(parsed.port, 47821)
+})
+
+test('isBotFolderWorkspace, isSyntheticWorkspaceId, and rankBotTargetOptions prioritize bound/owned/matched repos', () => {
+  assert.equal(isBotFolderWorkspace('folder:abc', '/Users/dev/.orca/bots/my-bot'), true)
+  assert.equal(isBotFolderWorkspace('folder:abc', '/Users/dev/notes', true), true)
+  assert.equal(isBotFolderWorkspace('folder:abc', '/Users/dev/notes', false), false)
+  assert.equal(isBotFolderWorkspace('wt-123', '/Users/dev/.orca/bots/my-bot', true), false)
+  assert.equal(isSyntheticWorkspaceId('repo:repo-1'), true)
+
+  const ranked = rankBotTargetOptions(
+    [
+      { id: 'repo:home', name: '~', branch: '', path: '/Users/dev', repo: '~', isProjectRoot: true },
+      { id: 'wt-other', name: 'feature', branch: 'feat/other', path: '/w/other', repo: 'OtherApp', lastActivityAt: 900 },
+      { id: 'repo:fl', name: 'flutter', branch: '', path: '/w/fl-main', repo: 'flutter', repoId: 'r-fl', isProjectRoot: true },
+      { id: 'wt-fl-main', name: 'main', branch: 'main', path: '/w/fl-main', repo: 'flutter', repoId: 'r-fl', lastActivityAt: 200 },
+      { id: 'wt-fl-sdk', name: 'sdk-upgrade', branch: 'feat/sdk', path: '/w/fl-sdk', repo: 'flutter', repoId: 'r-fl', lastActivityAt: 500 },
+      { id: 'wt-owned', name: 'bot-branch', branch: 'bot/fix', path: '/w/owned', repo: 'AlphaApp', bot: 'FlutterDev', lastActivityAt: 300 }
+    ],
+    {
+      botWorkspaceId: 'folder:bot-fl',
+      botName: 'FlutterDev',
+      specialty: 'Owns the `flutter` mobile repository and fixes build regressions.'
+    }
+  )
+  // `~` filtered out; `/w/fl-main` deduplicated keeping worktree over project root;
+  // botOwned ranks first, then backtick-matched `flutter` worktrees sorted by recency, then others.
+  assert.deepEqual(
+    ranked.map((o) => [o.id, Boolean(o.botOwned), Boolean(o.recommended)]),
+    [
+      ['wt-owned', true, true],
+      ['wt-fl-sdk', false, true],
+      ['wt-fl-main', false, true],
+      ['wt-other', false, false]
+    ]
+  )
+
+  // Explicit boundProjectId outranks everything else.
+  const boundRanked = rankBotTargetOptions(
+    [
+      { id: 'wt-owned', name: 'owned', branch: 'main', path: '/w/owned', repo: 'Other', bot: 'Helper', projectId: 'p-other' },
+      { id: 'wt-bound', name: 'main', branch: 'main', path: '/w/bound', repo: 'BoundApp', projectId: 'p-bound' }
+    ],
+    {
+      botWorkspaceId: 'folder:bot-1',
+      botName: 'Helper',
+      boundProjectId: 'p-bound'
+    }
+  )
+  assert.equal(boundRanked[0]?.id, 'wt-bound')
+  assert.equal(boundRanked[0]?.recommended, true)
 })

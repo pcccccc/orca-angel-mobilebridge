@@ -16,14 +16,18 @@ import {
   createRemoteTerminal,
   findRemoteWorkspace,
   focusRemoteTerminal,
+  isBotFolderWorkspace,
   isSyntheticWorkspaceId,
+  listBotTargetOptions,
   listEnvironments,
   listEnvironmentWorktrees,
   listOrcaEmulatorDevices,
   listRemoteTerminals,
   openPluginPanel,
+  sendPromptToBot,
   sendPromptToWorktreeAgent,
-  setupRemoteBridgeOverOrca
+  setupRemoteBridgeOverOrca,
+  type RawBotTargetCandidate
 } from './orca-cli'
 import {
   DEFAULT_CONFIGURATION,
@@ -64,6 +68,7 @@ import {
   supportsEmulatorPreview,
   workspaceKey,
   worktreeSimulatorName,
+  type BotWorkspaceOption,
   type BridgeServerStatus,
   type Destination,
   type Device,
@@ -119,6 +124,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     active = false
   })
   let focused: WorkspaceInfo | null = null
+  let focusedBot: { home: WorkspaceInfo; options: BotWorkspaceOption[]; bound: WorkspaceInfo | null } | null = null
   let focusedProjects: ProjectRef[] = []
   let focusedTransport: RemoteTransportKind | undefined
   let focusedRemoteError: string | undefined
@@ -411,6 +417,108 @@ export default function activate(orca: OrcaWorkerApi): void {
     return keyOrPath
   }
 
+  const botTargetKey = (home: WorkspaceInfo) => `botTarget:${keyOf(home)}`
+
+  async function readLocalBotHints(
+    homePath: string
+  ): Promise<{ specialty?: string; skillProjectIds?: string[]; boundProjectId?: string }> {
+    const out: { specialty?: string; skillProjectIds?: string[]; boundProjectId?: string } = {}
+    try {
+      const raw = JSON.parse(await readFile(join(homePath, 'bot.json'), 'utf8')) as {
+        skillProjects?: unknown
+        projectId?: unknown
+      }
+      if (Array.isArray(raw.skillProjects)) {
+        const ids = raw.skillProjects.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        if (ids.length) out.skillProjectIds = ids
+      }
+      if (typeof raw.projectId === 'string' && raw.projectId.trim()) {
+        out.boundProjectId = raw.projectId.trim()
+      }
+    } catch {
+      // bot.json may not exist yet or be unreadable.
+    }
+    try {
+      const soul = (await readFile(join(homePath, 'SOUL.md'), 'utf8')).slice(0, 1200)
+      const para = soul
+        .split(/\r?\n\s*\r?\n/)
+        .map((p) =>
+          p
+            .split(/\r?\n/)
+            .filter((line) => !/^\s*#+/.test(line))
+            .join(' ')
+            .trim()
+        )
+        .find((p) => p.length > 0)
+      if (para) out.specialty = para.slice(0, 400)
+    } catch {
+      // SOUL.md is optional.
+    }
+    return out
+  }
+
+  function botOptionToWorkspace(home: WorkspaceInfo, opt: BotWorkspaceOption): WorkspaceInfo {
+    return {
+      id: opt.id,
+      name: opt.name,
+      branch: opt.branch,
+      path: opt.path,
+      ...(home.environment ? { environment: home.environment } : {}),
+      ...(home.botHome ? { botHome: home.botHome } : {})
+    }
+  }
+
+  async function loadBotOptions(home: WorkspaceInfo): Promise<BotWorkspaceOption[]> {
+    const botHome = home.botHome!
+    const extraCandidates: RawBotTargetCandidate[] = []
+    if (!home.environment) {
+      const listed = await orca.host.call('workspace.list').catch(() => ({ workspaces: [] }))
+      for (const w of listed.workspaces) {
+        if (w.hostId && w.hostId !== 'local') continue
+        if (!w.path || w.id.startsWith('folder:')) continue
+        extraCandidates.push({
+          id: w.id,
+          name: w.name,
+          branch: w.branch ?? '',
+          path: w.path,
+          ...(w.project ? { repo: w.project } : {}),
+          ...(w.projectId ? { repoId: w.projectId } : {})
+        })
+      }
+    }
+    const localHints = !home.environment ? await readLocalBotHints(home.path) : undefined
+    return listBotTargetOptions({
+      botWorkspaceId: botHome.workspaceId,
+      botName: botHome.name,
+      ...(home.environment ? { env: home.environment } : {}),
+      extraCandidates,
+      ...(localHints ? { localHints } : {})
+    })
+  }
+
+  async function resolveBotFocus(home: WorkspaceInfo): Promise<WorkspaceInfo> {
+    const options = await loadBotOptions(home).catch(() => [] as BotWorkspaceOption[])
+    const saved = (await orca.storage.get(botTargetKey(home)).catch(() => null)) as {
+      path?: string
+      id?: string
+    } | null
+    let chosen: BotWorkspaceOption | undefined
+    if (saved?.path || saved?.id) {
+      chosen =
+        options.find((o) => saved.path && o.path === saved.path) ??
+        options.find((o) => saved.id && o.id === saved.id)
+    }
+    if (!chosen && focusedBot?.home.id === home.id && focusedBot.bound) {
+      chosen = options.find((o) => o.path === focusedBot!.bound!.path)
+    }
+    if (!chosen) {
+      chosen = options.find((o) => o.botOwned) ?? options.find((o) => o.recommended)
+    }
+    const bound = chosen ? botOptionToWorkspace(home, chosen) : null
+    focusedBot = { home, options, bound }
+    return bound ?? home
+  }
+
   /** Maps Orca's focused-workspace context to the workspace (local or paired remote environment). */
   async function resolveWorkspace(context: Context): Promise<WorkspaceInfo | null> {
     if (!context?.workspaceId) return null
@@ -419,12 +527,15 @@ export default function activate(orca: OrcaWorkerApi): void {
       workspaces.find((w) => w.id === context.workspaceId) ??
       workspaces.find((w) => context.workspaceId!.endsWith(w.id) || w.id.endsWith(context.workspaceId!))
     if (row && (!row.hostId || row.hostId === 'local')) {
+      const name = context.displayName || row.name
+      const bot = isBotFolderWorkspace(row.id, row.path)
       return {
         id: context.workspaceId,
         desktopId: row.id,
-        name: context.displayName || row.name,
+        name,
         branch: context.branch,
-        path: row.path
+        path: row.path,
+        ...(bot ? { botHome: { workspaceId: row.id, name, homePath: row.path } } : {})
       }
     }
     const remote = await findRemoteWorkspace(context.workspaceId, context.displayName, context.branch).catch((e) => {
@@ -633,7 +744,17 @@ export default function activate(orca: OrcaWorkerApi): void {
       ...(focusedTransport ? { transport: focusedTransport } : {}),
       ...(focusedRemoteError ? { remoteError: focusedRemoteError } : {}),
       bridgeServer,
-      pairedHosts
+      pairedHosts,
+      ...(focusedBot?.home.botHome
+        ? {
+            botContext: {
+              workspaceId: focusedBot.home.botHome.workspaceId,
+              name: focusedBot.home.botHome.name,
+              ...(focusedBot.bound ? { targetPath: focusedBot.bound.path } : {}),
+              options: focusedBot.options
+            }
+          }
+        : {})
     })
   }
 
@@ -770,10 +891,11 @@ export default function activate(orca: OrcaWorkerApi): void {
       focusedRemoteError = undefined
       return
     }
+    const isUnboundBotHome = Boolean(workspace.botHome && workspace.path === workspace.botHome.homePath)
     if (!workspace.environment) {
       focusedTransport = 'local'
       focusedRemoteError = undefined
-      focusedProjects = await findProjects(workspace.path)
+      focusedProjects = isUnboundBotHome ? [] : await findProjects(workspace.path)
       return
     }
     try {
@@ -781,7 +903,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       focusedTransport = backend.kind
       focusedRemoteError = undefined
       await markEnvConfigured(workspace.environment.id).catch(() => undefined)
-      focusedProjects = await backend.findProjects(workspace.path)
+      focusedProjects = isUnboundBotHome ? [] : await backend.findProjects(workspace.path)
     } catch (e) {
       focusedTransport = undefined
       focusedRemoteError = (e as Error).message
@@ -792,6 +914,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   async function reloadFocusedRemote(): Promise<MobileBridgeState> {
     if (focused?.environment) {
       await remoteManager.invalidate(focused.environment.id)
+      if (focusedBot) {
+        focused = await resolveBotFocus(focusedBot.home)
+      }
       await loadFocusedProjects(focused)
     }
     return publish()
@@ -806,10 +931,16 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   async function applyFocus(context: Context): Promise<void> {
-    const next = await resolveWorkspace(context).catch((e) => {
+    const raw = await resolveWorkspace(context).catch((e) => {
       orca.log(`resolveWorkspace: ${(e as Error).message}`)
       return null
     })
+    let next = raw
+    if (raw?.botHome) {
+      next = await resolveBotFocus(raw)
+    } else {
+      focusedBot = null
+    }
     const prevKey = focused ? keyOf(focused) : undefined
     const nextKey = next ? keyOf(next) : undefined
     if (nextKey !== prevKey || (next?.environment && focusedRemoteError)) {
@@ -1378,17 +1509,20 @@ export default function activate(orca: OrcaWorkerApi): void {
         openEmulator: false
       })
       let terminalId: string | undefined
-      try {
-        terminalId = (
-          await createRemoteTerminal(
-            workspace.environment.id,
-            workspace.id,
-            `▶ ${schemeTitle}`,
-            started.followCommand
-          )
-        ).terminalId
-      } catch (e) {
-        orca.log(`remote terminal.create: ${(e as Error).message}`)
+      const remoteTermWsId = workspace.id.startsWith('repo:') ? workspace.botHome?.workspaceId : workspace.id
+      if (remoteTermWsId) {
+        try {
+          terminalId = (
+            await createRemoteTerminal(
+              workspace.environment.id,
+              remoteTermWsId,
+              `▶ ${schemeTitle}`,
+              started.followCommand
+            )
+          ).terminalId
+        } catch (e) {
+          orca.log(`remote terminal.create: ${(e as Error).message}`)
+        }
       }
       const appIcon = projects.find((p) => p.path === config.project)?.icon
       runWorkspaces.set(key, workspace)
@@ -1440,11 +1574,21 @@ export default function activate(orca: OrcaWorkerApi): void {
       outFile
     )
     // The terminal only follows the output: closing it does not touch the build.
-    const { terminalId } = await orca.host.call('terminal.create', {
-      workspaceId: workspace.id,
-      title: `▶ ${schemeTitle}`,
-      command: await followCommand(outFile, pid)
-    })
+    let terminalId: string | undefined
+    const localTermWsId = workspace.id.startsWith('repo:') ? workspace.botHome?.workspaceId : workspace.id
+    if (localTermWsId) {
+      try {
+        terminalId = (
+          await orca.host.call('terminal.create', {
+            workspaceId: localTermWsId,
+            title: `▶ ${schemeTitle}`,
+            command: await followCommand(outFile, pid)
+          })
+        ).terminalId
+      } catch (e) {
+        orca.log(`terminal.create: ${(e as Error).message}`)
+      }
+    }
     const localAppIcon = projects.find((p) => p.path === config.project)?.icon
     runWorkspaces.set(key, workspace)
     setRun(key, {
@@ -1456,7 +1600,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       outPath: outFile,
       statusPath: statusFile,
       pid,
-      terminalId,
+      ...(terminalId ? { terminalId } : {}),
       scheme: schemeTitle,
       platform,
       ...(hotReloadSupported ? { hotReloadSupported: true } : {}),
@@ -1975,6 +2119,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const summary = (run.crashSummary || extraLog || '').trim().slice(0, 3_500)
       return [
         `${scheme} crashed after launching on ${target}${hostSuffix}.`,
+        workspace.path ? `Workspace: ${workspace.path}${workspace.branch ? ` (${workspace.branch})` : ''}` : '',
         run.crashTitle ? `Crash: ${run.crashTitle}` : '',
         run.crashPath ? `Crash report: ${run.crashPath}` : '',
         summary ? `\nCrash summary:\n\`\`\`\n${summary}\n\`\`\`` : '',
@@ -1987,6 +2132,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const tail = (run.logTail || extraLog || '').trim().slice(-3_500)
     return [
       `Angel MobileBridge build failed for ${scheme} (${target}${hostSuffix}).`,
+      workspace.path ? `Workspace: ${workspace.path}${workspace.branch ? ` (${workspace.branch})` : ''}` : '',
       run.message ? `Status: ${run.message}` : '',
       run.logPath ? `Full build log: ${run.logPath}` : '',
       errs.length ? `\nExtracted errors:\n\`\`\`\n${errs.join('\n')}\n\`\`\`` : '',
@@ -2061,6 +2207,29 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
+  orca.panels.handle('bot.selectWorkspace', async (input) => {
+    if (!focusedBot) {
+      await ensureFocused().catch(() => undefined)
+    }
+    if (!focusedBot) return state()
+    if (input?.refresh || focusedBot.options.length === 0) {
+      focusedBot.options = await loadBotOptions(focusedBot.home).catch(() => focusedBot!.options)
+    }
+    if (input?.path || input?.id) {
+      const opt =
+        focusedBot.options.find((o) => input.path && o.path === input.path) ??
+        focusedBot.options.find((o) => input.id && o.id === input.id)
+      if (opt) {
+        await orca.storage.set(botTargetKey(focusedBot.home), toJson({ path: opt.path, id: opt.id }))
+        const nextBound = botOptionToWorkspace(focusedBot.home, opt)
+        focusedBot.bound = nextBound
+        focused = nextBound
+        await loadFocusedProjects(nextBound)
+      }
+    }
+    return publish()
+  })
+
   orca.panels.handle('ai.fix', async ({ key, path: targetPath }) => {
     const resolved = await resolveRunTarget(key ?? targetPath)
     if (!resolved) return { sent: false, message: 'No failed or crashed run to send' }
@@ -2072,6 +2241,24 @@ export default function activate(orca: OrcaWorkerApi): void {
         : await readFileTail(run.logPath, 24_576).catch(() => undefined)
     }
     const prompt = buildAiFixPrompt(workspace, run, extraLog ? formatLiveLog(extraLog, 90, 3_500) : undefined)
+    const botHome =
+      workspace.botHome ??
+      (focusedBot?.bound && keyOf(focusedBot.bound) === resolved.key ? focusedBot.home.botHome : undefined)
+    if (botHome) {
+      const subject =
+        run.phase === 'crashed'
+          ? `${run.scheme || workspace.name} crashed on ${run.destinationName || 'simulator'}`
+          : `Build failed: ${run.scheme || workspace.name} (${run.destinationName || 'simulator'})`
+      const botRes = await sendPromptToBot({
+        botName: botHome.name,
+        ...(workspace.environment ? { envName: workspace.environment.name } : {}),
+        subject,
+        prompt
+      })
+      if (botRes.sent) {
+        return { ...botRes, opened: false }
+      }
+    }
     const res = await sendPromptToWorktreeAgent({
       workspaceId: workspace.id,
       ...(workspace.environment ? { envId: workspace.environment.id } : {}),

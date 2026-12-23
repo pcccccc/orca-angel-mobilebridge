@@ -33,10 +33,15 @@ declare module 'orca' {
     'log.open': { input: { kind: 'build' | 'crash'; key?: string; path?: string }; output: { opened: boolean; path?: string; error?: string } }
     /** Reads the formatted tail of a run's live console or build log for inline display. */
     'log.tail': { input: { key?: string; path?: string; kind?: 'out' | 'build' }; output: { ok: boolean; content?: string; error?: string } }
-    /** Sends a build failure or crash summary + log tail to the worktree's AI chat agent (or launches the default agent). */
+    /** Sends a build failure or crash summary + log tail to the worktree's AI chat agent (or the focused Bot). */
     'ai.fix': {
       input: { key?: string; path?: string }
-      output: { sent: boolean; opened?: boolean; mode?: 'chat' | 'launched'; agent?: string; title?: string; message?: string }
+      output: { sent: boolean; opened?: boolean; mode?: 'chat' | 'launched' | 'bot'; agent?: string; title?: string; message?: string }
+    }
+    /** Binds the focused Bot page to a selectable worktree or repository on the Bot's host. */
+    'bot.selectWorkspace': {
+      input: { path?: string; id?: string; refresh?: boolean }
+      output: MobileBridgeState
     }
     /** Attaches the current (or requested) simulator/emulator/Android device and opens the live preview panel. */
     'preview.open': {

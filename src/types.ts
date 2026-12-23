@@ -132,6 +132,38 @@ export type RunState = {
   appIcon?: string
 }
 
+export type BotHomeInfo = {
+  /** The Bot's home folder workspace id (`folder:<id>`). */
+  workspaceId: string
+  /** Display name of the Bot (used for `bot:<name>` messaging). */
+  name: string
+  /** Filesystem path of the Bot's home folder on its host. */
+  homePath: string
+}
+
+export type BotWorkspaceOption = {
+  /** Worktree selector id, or `repo:<repoId>` when targeting a repository root without a worktree. */
+  id: string
+  name: string
+  branch: string
+  path: string
+  repo?: string
+  /** True when this worktree belongs to or was spawned by the current Bot. */
+  botOwned?: boolean
+  /** True when this option targets the repository checkout root rather than a worktree. */
+  isProjectRoot?: boolean
+  /** True when matched by Bot skillProjects, bound project, or name/specialty hints. */
+  recommended?: boolean
+  lastActivityAt?: number
+}
+
+export type BotContextInfo = {
+  workspaceId: string
+  name: string
+  targetPath?: string
+  options: BotWorkspaceOption[]
+}
+
 export type WorkspaceInfo = {
   /** The id Orca's terminal and workspace calls take (on the workspace's own host). */
   id: string
@@ -142,6 +174,8 @@ export type WorkspaceInfo = {
   path: string
   /** Present when this worktree lives on a paired remote Orca server. */
   environment?: RemoteEnvironment
+  /** Present when the user is viewing a Bot page and building a target worktree/project for that Bot. */
+  botHome?: BotHomeInfo
 }
 
 /** A run in a worktree other than the focused one. */
@@ -186,6 +220,8 @@ export type MobileBridgeState = {
   bridgeServer?: BridgeServerStatus
   /** Paired remote Orca Macs and their per-host Bridge setup state. */
   pairedHosts?: PairedHostInfo[]
+  /** Present when focused on an Orca Bot page, exposing selectable worktrees/projects on the Bot's host. */
+  botContext?: BotContextInfo
 }
 
 export const ACTIVE_PHASES: readonly RunPhase[] = [

@@ -204,6 +204,84 @@
   .discover-close:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
   .discover-close svg { width: 13px; height: 13px; }
 
+  /* ── Bot Target Bar & Picker (38px bar, 12px radius, z-index above Launch Card) ──────────── */
+  .bot-bar-wrap { position: relative; z-index: 30; }
+  .bot-bar {
+    display: flex; align-items: center; gap: 4px;
+    min-height: 38px; padding: 4px 5px 4px 10px; border-radius: 12px;
+    background: var(--surface);
+    box-shadow: inset 0 0 0 0.5px var(--line), inset 0 0.5px 0 rgba(255, 255, 255, 0.05);
+  }
+  html.light .bot-bar {
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), inset 0 0 0 0.5px var(--line);
+  }
+  .bot-target-btn {
+    flex: 1; min-width: 0; height: 28px; padding: 0 6px 0 0; border-radius: 8px;
+    display: flex; align-items: center; gap: 7px; text-align: left; color: var(--ink);
+  }
+  .bot-target-btn:hover:not(:disabled) { color: var(--ink); }
+  .bot-target-btn svg { width: 13px; height: 13px; flex-shrink: 0; color: var(--ink-3); }
+  .bot-target-key { font-size: 11px; font-weight: 500; color: var(--ink-3); flex-shrink: 0; }
+  .bot-target-val {
+    flex: 1; min-width: 0; font-size: 12px; font-weight: 500; color: var(--ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .bot-target-val.placeholder { color: var(--ink-3); font-weight: 400; }
+  .bot-target-chev { width: 13px; height: 13px; color: var(--ink-3); transition: transform 140ms ease; }
+  .bot-target-btn.open .bot-target-chev { transform: rotate(180deg); }
+  .bot-menu {
+    position: absolute; top: calc(100% + 6px); left: 0; right: 0;
+    background: var(--surface-popover); border-radius: 12px; padding: 6px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42), inset 0 0 0 0.5px var(--line-strong);
+    display: flex; flex-direction: column; gap: 4px; z-index: 40;
+  }
+  html.light .bot-menu {
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14), inset 0 0 0 0.5px var(--line-strong);
+  }
+  .bot-menu-list {
+    display: flex; flex-direction: column; gap: 2px; max-height: 248px; overflow-y: auto; padding-right: 2px;
+  }
+  .bot-opt {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    width: 100%; padding: 6px 8px; border-radius: 8px; text-align: left;
+    color: var(--ink); transition: background 120ms ease;
+  }
+  .bot-opt:hover:not(:disabled) { background: var(--surface-hover); }
+  .bot-opt.selected { background: var(--surface-active); box-shadow: inset 0 0 0 0.5px var(--line); }
+  .bot-opt-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+  .bot-opt-ico {
+    width: 24px; height: 24px; border-radius: 7px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--surface-subtle); color: var(--ink-2);
+    box-shadow: inset 0 0 0 0.5px var(--line);
+  }
+  .bot-opt-ico svg { width: 13px; height: 13px; }
+  .bot-opt-text { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; }
+  .bot-opt-title {
+    font-size: 12px; font-weight: 500; color: var(--ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .bot-opt-sub {
+    font-size: 10.5px; color: var(--ink-3);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .bot-opt.selected .bot-opt-sub { color: var(--ink-2); }
+  .bot-opt-right { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
+  .bot-opt-right svg { width: 13px; height: 13px; color: var(--accent); }
+  .bot-tag {
+    font-size: 9.5px; font-weight: 600; padding: 1px 5px; border-radius: 999px;
+    background: var(--surface-hover); color: var(--ink-2);
+    box-shadow: inset 0 0 0 0.5px var(--line);
+  }
+  .bot-tag.owned { background: rgba(10, 132, 255, 0.14); color: #7cc4ff; box-shadow: inset 0 0 0 0.5px rgba(10, 132, 255, 0.28); }
+  .bot-tag.match { background: rgba(48, 209, 88, 0.12); color: #6fda84; box-shadow: inset 0 0 0 0.5px rgba(48, 209, 88, 0.25); }
+  html.light .bot-tag.owned { background: rgba(0, 122, 255, 0.10); color: #0066cc; box-shadow: inset 0 0 0 0.5px rgba(0, 122, 255, 0.22); }
+  html.light .bot-tag.match { background: rgba(36, 138, 61, 0.10); color: #1f7a36; box-shadow: inset 0 0 0 0.5px rgba(36, 138, 61, 0.22); }
+  .bot-pick-card { gap: 10px; }
+  .bot-pick-head { display: flex; flex-direction: column; gap: 3px; }
+  .bot-pick-title { font-size: 13px; font-weight: 600; color: var(--ink); }
+  .bot-pick-desc { font-size: 11.5px; color: var(--ink-2); line-height: 1.45; }
+
   /* ── Section Eyebrow ─────────────────────────────────────────────────────────────────────── */
   .eyebrow-row {
     display: flex; align-items: center; justify-content: space-between; padding: 0 2px;
@@ -915,6 +993,9 @@ let previewLink = null;
 let pickerOpen = false;
 let targetPickerOpen = false;
 let configMenuOpen = false;
+let botPickerOpen = false;
+let botSearchQuery = '';
+let botRefreshing = false;
 let showAllSchemes = false;
 let showAllDevices = false;
 let flutterDevFilter = 'all'; // 'all' | 'ios' | 'android'
@@ -1030,6 +1111,7 @@ const ICO = {
   dots: '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.15"/><circle cx="8" cy="8" r="1.15"/><circle cx="12.5" cy="8" r="1.15"/></svg>',
   power: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 2.25v4.75"/><path d="M5.1 4.2a4.75 4.75 0 1 0 5.8 0"/></svg>',
   search: '<svg class="dev-search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.75"/><path d="m10.5 10.5 3.25 3.25"/></svg>',
+  bot: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.75" y="4.5" width="10.5" height="8" rx="2.2"/><path d="M8 2v2.5"/><circle cx="6.25" cy="8.5" r="0.85" fill="currentColor" stroke="none"/><circle cx="9.75" cy="8.5" r="0.85" fill="currentColor" stroke="none"/></svg>',
   bridge: '<svg class="bridge-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M2.25 10.5c1.3-3.2 3.3-4.75 5.75-4.75s4.45 1.55 5.75 4.75"/><path d="M2 10.5h12"/><path d="M5 10.5v2.25M11 10.5v2.25"/></svg>'
 };
 
@@ -1209,7 +1291,13 @@ async function guarded(label, fn) {
 
 function receiveState(next) {
   const prevDestUdid = state && state.config && state.config.destination && state.config.destination.udid;
+  const prevBotId = state && state.botContext && state.botContext.workspaceId;
   state = next;
+  const nextBotId = next.botContext && next.botContext.workspaceId;
+  if (nextBotId !== prevBotId) {
+    botPickerOpen = false;
+    botSearchQuery = '';
+  }
   const hk = (next.workspace && next.workspace.environment && next.workspace.environment.id) || 'local';
   if (hk !== hostKey) {
     hostKey = hk;
@@ -1400,11 +1488,13 @@ async function sendToAi(key, path) {
     const res = await window.orca.plugin.request('ai.fix', payload, { timeoutMs: 40000 });
     if (res && res.sent) {
       const agent = res.agent || 'AI';
-      const label = res.mode === 'launched'
-        ? t('ai.launched', { agent }, 'Launched ' + agent + ' to fix this')
-        : res.title
-          ? t('ai.sentWithTitle', { agent, title: res.title }, 'Sent to ' + agent + ' · ' + res.title)
-          : t('ai.sent', { agent }, 'Sent to ' + agent);
+      const label = res.mode === 'bot'
+        ? t('ai.sentBot', { agent }, 'Sent to Bot ' + agent)
+        : res.mode === 'launched'
+          ? t('ai.launched', { agent }, 'Launched ' + agent + ' to fix this')
+          : res.title
+            ? t('ai.sentWithTitle', { agent, title: res.title }, 'Sent to ' + agent + ' · ' + res.title)
+            : t('ai.sent', { agent }, 'Sent to ' + agent);
       aiFeedback[key || 'focused'] = { tone: 'ok', text: label };
     } else {
       aiFeedback[key || 'focused'] = { tone: 'err', text: (res && res.message) || t('ai.unreachable', null, 'Could not reach AI agent') };
@@ -1578,11 +1668,15 @@ async function runAutoSetup(envId, envName) {
 // ── Topbar (28px, persistent across all states) ───────────────────────────────────────────────
 function renderMainTopBar(s) {
   const ws = s.workspace;
+  const bot = s.botContext;
   const env = ws && ws.environment;
   const via = s.transport === 'bridge' ? 'Bridge' : s.transport === 'ssh' ? 'SSH' : '';
   let wsLabel = t('nav.noWorkspace', null, 'No workspace');
   let ctxText = wsLabel;
-  if (ws) {
+  if (bot) {
+    wsLabel = bot.name;
+    ctxText = env ? (via ? `${bot.name} · ${env.name} · ${via}` : `${bot.name} · ${env.name}`) : bot.name;
+  } else if (ws) {
     wsLabel = ws.branch || ws.name;
     if (env) ctxText = via ? `${wsLabel} · ${env.name} · ${via}` : `${wsLabel} · ${env.name}`;
     else ctxText = wsLabel;
@@ -1603,7 +1697,7 @@ function renderMainTopBar(s) {
   return `
     <div class="topbar">
       <div class="topbar-ctx" title="${esc(ctxText)}">
-        ${ws ? ICO.branch : ICO.folder}
+        ${bot ? ICO.bot : ws ? ICO.branch : ICO.folder}
         <span class="topbar-ctx-text">${esc(wsLabel)}</span>
         ${ws ? `<span class="host-badge ${env ? 'remote' : 'local'}" title="${esc(via ? hostBadgeLabel + ' · ' + via : hostBadgeLabel)}">${esc(hostBadgeLabel)}</span>` : ''}
       </div>
@@ -1612,6 +1706,116 @@ function renderMainTopBar(s) {
         <span>${esc(t('bridge.title', null, 'Remote Bridge'))}</span>
         ${ICO.chevRight}
       </button>
+    </div>
+  `;
+}
+
+// ── Bot Page Target Worktree / Project Bar & Picker ───────────────────────────────────────────
+function botOptionLabel(opt) {
+  if (!opt) return '';
+  if (opt.repo && opt.repo !== opt.name) return opt.repo + ' · ' + opt.name;
+  return opt.name;
+}
+
+function filteredBotOptions(bot) {
+  const list = (bot && bot.options) || [];
+  const q = botSearchQuery.trim().toLowerCase();
+  if (!q) return list;
+  return list.filter((o) => {
+    const hay = [o.repo, o.name, o.branch, o.path].filter(Boolean).join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+function renderBotOptionRowsHtml(bot) {
+  const list = filteredBotOptions(bot);
+  if (!list.length) {
+    return `<div class="device-pop-empty">${esc(t('bot.noTargets', null, 'No worktrees or repositories found on this host.'))}</div>`;
+  }
+  return list.map((o) => {
+    const sel = Boolean(bot.targetPath && o.path === bot.targetPath);
+    const title = botOptionLabel(o);
+    const sub = o.isProjectRoot
+      ? (o.branch || t('bot.badgeProject', null, 'Repo'))
+      : (o.branch && o.branch !== o.name ? o.branch : o.repo || '');
+    const badge = o.botOwned
+      ? `<span class="bot-tag owned">${esc(t('bot.badgeOwned', null, 'Bot'))}</span>`
+      : o.recommended
+        ? `<span class="bot-tag match">${esc(t('bot.badgeRecommended', null, 'Match'))}</span>`
+        : o.isProjectRoot
+          ? `<span class="bot-tag">${esc(t('bot.badgeProject', null, 'Repo'))}</span>`
+          : '';
+    return `
+      <button type="button" class="bot-opt${sel ? ' selected' : ''}" data-act="pick-bot-target" data-path="${esc(o.path)}" data-id="${esc(o.id)}" title="${esc(o.path)}" ${busy ? 'disabled' : ''}>
+        <span class="bot-opt-left">
+          <span class="bot-opt-ico">${o.isProjectRoot ? ICO.folder : ICO.branch}</span>
+          <span class="bot-opt-text">
+            <span class="bot-opt-title">${esc(title)}</span>
+            ${sub ? `<span class="bot-opt-sub">${esc(sub)}</span>` : ''}
+          </span>
+        </span>
+        <span class="bot-opt-right">
+          ${badge}
+          ${sel ? ICO.check : ''}
+        </span>
+      </button>
+    `;
+  }).join('');
+}
+
+function renderBotTargetBar(s) {
+  const bot = s.botContext;
+  if (!bot) return '';
+  const selected = bot.targetPath ? (bot.options || []).find((o) => o.path === bot.targetPath) : null;
+  const label = selected
+    ? botOptionLabel(selected)
+    : bot.targetPath
+      ? (s.workspace && (s.workspace.branch || s.workspace.name)) || bot.targetPath
+      : t('bot.pickTarget', null, 'Choose worktree or project…');
+  const showSearch = (bot.options || []).length > 6;
+  return `
+    <div class="bot-bar-wrap">
+      <div class="bot-bar">
+        <button type="button" class="bot-target-btn${botPickerOpen ? ' open' : ''}" data-act="toggle-bot-picker" aria-haspopup="listbox" aria-expanded="${botPickerOpen ? 'true' : 'false'}" ${busy ? 'disabled' : ''}>
+          ${selected && selected.isProjectRoot ? ICO.folder : ICO.branch}
+          <span class="bot-target-key">${esc(t('bot.targetLabel', null, 'Project'))}</span>
+          <span class="bot-target-val${selected || bot.targetPath ? '' : ' placeholder'}" title="${esc(selected ? selected.path : label)}">${esc(label)}</span>
+          <span class="bot-target-chev">${ICO.chevDown}</span>
+        </button>
+        <button type="button" class="icon-btn ghost${botRefreshing ? ' is-spinning' : ''}" style="width:26px;height:26px" data-act="refresh-bot-targets" title="${esc(t('bot.refreshTip', null, 'Refresh worktrees'))}" ${busy || botRefreshing ? 'disabled' : ''}>${ICO.refresh}</button>
+      </div>
+      ${botPickerOpen ? `
+        <div class="bot-menu" role="listbox">
+          ${showSearch ? `
+            <div class="dev-search-wrap" style="margin:2px 2px 4px">
+              ${ICO.search}
+              <input type="text" class="dev-search-input" data-bot-search placeholder="${esc(t('bot.searchPlaceholder', null, 'Search worktrees or repos…'))}" value="${esc(botSearchQuery)}" autocomplete="off" spellcheck="false" />
+            </div>
+          ` : ''}
+          <div class="bot-menu-list" data-bot-menu-list>${renderBotOptionRowsHtml(bot)}</div>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+function renderBotPickCard(s) {
+  const bot = s.botContext;
+  if (!bot) return '';
+  const showSearch = (bot.options || []).length > 6;
+  return `
+    <div class="card bot-pick-card">
+      <div class="bot-pick-head">
+        <div class="bot-pick-title">${esc(t('bot.pickTitle', null, 'Choose a project to run'))}</div>
+        <div class="bot-pick-desc">${esc(t('bot.pickDesc', { bot: bot.name }, 'Select a worktree or repository for ' + bot.name + ' to build and preview here.'))}</div>
+      </div>
+      ${showSearch ? `
+        <div class="dev-search-wrap">
+          ${ICO.search}
+          <input type="text" class="dev-search-input" data-bot-search placeholder="${esc(t('bot.searchPlaceholder', null, 'Search worktrees or repos…'))}" value="${esc(botSearchQuery)}" autocomplete="off" spellcheck="false" />
+        </div>
+      ` : ''}
+      <div class="bot-menu-list" data-bot-menu-list>${renderBotOptionRowsHtml(bot)}</div>
     </div>
   `;
 }
@@ -2448,16 +2652,26 @@ function render() {
         chunks.push(`<div class="empty"><div class="icon-tile">${ICO.rocket}</div><h3>${esc(t('empty.noWorktreeTitle', null, 'No active worktree'))}</h3><p>${esc(t('empty.noWorktreeDesc', null, 'Open a worktree with an Xcode, Gradle, or Flutter project.'))}</p></div>`);
       }
     } else if (s.workspace.environment && s.remoteError) {
+      if (s.botContext) chunks.push(renderBotTargetBar(s));
       chunks.push(renderRemoteSetup(s));
       if (s.otherRuns && s.otherRuns.length > 0) chunks.push(renderOtherRuns(s, false));
     } else if (!s.projects || s.projects.length === 0) {
-      if (s.otherRuns && s.otherRuns.length > 0) {
+      if (s.botContext) {
+        if (s.botContext.targetPath) {
+          chunks.push(renderBotTargetBar(s));
+          chunks.push(`<div class="empty"><div class="icon-tile">${ICO.rocket}</div><h3>${esc(t('empty.noAppTitle', null, 'No mobile app here'))}</h3><p>${esc(t('empty.noAppDesc', { name: s.workspace.name }, 'No Xcode, Gradle, or Flutter project found in ' + s.workspace.name + '.'))}</p></div>`);
+        } else {
+          chunks.push(renderBotPickCard(s));
+        }
+        if (s.otherRuns && s.otherRuns.length > 0) chunks.push(renderOtherRuns(s, false));
+      } else if (s.otherRuns && s.otherRuns.length > 0) {
         chunks.push(renderOtherRuns(s, true));
         chunks.push(`<div class="footnote">${ICO.folder}<span>${esc(t('empty.noAppFootnote', { name: s.workspace.name }, s.workspace.name + ' — no Xcode, Gradle, or Flutter project in this worktree.'))}</span></div>`);
       } else {
         chunks.push(`<div class="empty"><div class="icon-tile">${ICO.rocket}</div><h3>${esc(t('empty.noAppTitle', null, 'No mobile app here'))}</h3><p>${esc(t('empty.noAppDesc', { name: s.workspace.name }, 'No Xcode, Gradle, or Flutter project found in ' + s.workspace.name + '.'))}</p></div>`);
       }
     } else {
+      if (s.botContext) chunks.push(renderBotTargetBar(s));
       chunks.push(renderLaunchCard(s));
       const alerts = renderAlerts(s);
       if (alerts) chunks.push(alerts);
@@ -2546,8 +2760,47 @@ root.addEventListener('click', (ev) => {
     pickerOpen = false;
     targetPickerOpen = false;
     configMenuOpen = false;
+    botPickerOpen = false;
     render();
     void window.orca.plugin.request('bridge.status', { refresh: true }, { timeoutMs: 12000 }).catch(() => undefined);
+    return;
+  }
+  if (act === 'toggle-bot-picker') {
+    ev.stopPropagation();
+    botPickerOpen = !botPickerOpen;
+    if (botPickerOpen) {
+      pickerOpen = false;
+      targetPickerOpen = false;
+      configMenuOpen = false;
+      botSearchQuery = '';
+    }
+    render();
+    return;
+  }
+  if (act === 'refresh-bot-targets') {
+    ev.stopPropagation();
+    botRefreshing = true;
+    render();
+    void window.orca.plugin.request('bot.selectWorkspace', { refresh: true }, { timeoutMs: 25000 })
+      .then(receiveState)
+      .catch(() => undefined)
+      .finally(() => { botRefreshing = false; render(); });
+    return;
+  }
+  if (act === 'pick-bot-target') {
+    ev.stopPropagation();
+    const targetPath = btn.getAttribute('data-path') || '';
+    const targetId = btn.getAttribute('data-id') || '';
+    botPickerOpen = false;
+    botSearchQuery = '';
+    if (targetPath) {
+      void guarded('bot-target', async () => {
+        const next = await window.orca.plugin.request('bot.selectWorkspace', { path: targetPath, id: targetId }, { timeoutMs: 30000 });
+        receiveState(next);
+      });
+    } else {
+      render();
+    }
     return;
   }
   if (act === 'close-bridge-view') {
@@ -2594,7 +2847,7 @@ root.addEventListener('click', (ev) => {
   if (act === 'toggle-config-menu') {
     ev.stopPropagation();
     configMenuOpen = !configMenuOpen;
-    if (configMenuOpen) { targetPickerOpen = false; pickerOpen = false; }
+    if (configMenuOpen) { targetPickerOpen = false; pickerOpen = false; botPickerOpen = false; }
     render();
   } else if (act === 'pick-config') {
     ev.stopPropagation();
@@ -2608,6 +2861,7 @@ root.addEventListener('click', (ev) => {
     if (targetPickerOpen) {
       configMenuOpen = false;
       pickerOpen = false;
+      botPickerOpen = false;
       if (schemes === null) void loadSchemes(false);
     }
     render();
@@ -2650,6 +2904,7 @@ root.addEventListener('click', (ev) => {
     if (pickerOpen) {
       targetPickerOpen = false;
       configMenuOpen = false;
+      botPickerOpen = false;
       devSearchQuery = '';
       devCategoryFilter = 'all';
       void loadDevices();
@@ -2846,18 +3101,28 @@ function buildRemoteConfigurePayload(envId, tokRaw, ovRaw) {
 }
 
 document.addEventListener('click', (ev) => {
-  if (!configMenuOpen && !targetPickerOpen && !pickerOpen) return;
+  if (!configMenuOpen && !targetPickerOpen && !pickerOpen && !botPickerOpen) return;
   const inConfig = ev.target && ev.target.closest && ev.target.closest('.config-wrap');
   const inTarget = ev.target && ev.target.closest && ev.target.closest('.target-wrap');
   const inDevice = ev.target && ev.target.closest && (ev.target.closest('.device-popover') || ev.target.closest('[data-act="toggle-picker"]'));
+  const inBot = ev.target && ev.target.closest && ev.target.closest('.bot-bar-wrap');
   let changed = false;
   if (configMenuOpen && !inConfig) { configMenuOpen = false; changed = true; }
   if (targetPickerOpen && !inTarget) { targetPickerOpen = false; changed = true; }
   if (pickerOpen && !inDevice) { pickerOpen = false; changed = true; }
+  if (botPickerOpen && !inBot) { botPickerOpen = false; changed = true; }
   if (changed) render();
 });
 
 document.addEventListener('input', (ev) => {
+  const botInp = ev.target && ev.target.closest && ev.target.closest('[data-bot-search]');
+  if (botInp && state && state.botContext) {
+    botSearchQuery = botInp.value;
+    for (const listEl of root.querySelectorAll('[data-bot-menu-list]')) {
+      listEl.innerHTML = renderBotOptionRowsHtml(state.botContext);
+    }
+    return;
+  }
   const inp = ev.target && ev.target.closest && ev.target.closest('[data-dev-search]');
   if (!inp || !state) return;
   devSearchQuery = inp.value;
@@ -2895,10 +3160,11 @@ document.addEventListener('keydown', (ev) => {
     }
   }
   if (ev.key === 'Escape') {
-    if (configMenuOpen || targetPickerOpen || pickerOpen) {
+    if (configMenuOpen || targetPickerOpen || pickerOpen || botPickerOpen) {
       configMenuOpen = false;
       targetPickerOpen = false;
       pickerOpen = false;
+      botPickerOpen = false;
       render();
     } else if (view === 'bridge') {
       view = 'main';

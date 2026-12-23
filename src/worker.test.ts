@@ -939,3 +939,172 @@ while true; do sleep 0.1; done
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('Bot pages (local & remote) resolve target worktrees, persist selection, build, and route AI Fix to the Bot', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mobilebridge-bot-page-'))
+  const botHomeDir = join(root, '.orca', 'bots', 'demobot')
+  const appWorktreeA = join(root, 'worktrees', 'DemoApp', 'audit-roadmap')
+  const appWorktreeB = join(root, 'worktrees', 'OtherApp', 'main')
+  const remoteBotHome = join(root, 'remote', '.orca', 'bots', 'bot')
+  const remoteFlutterWt = join(root, 'remote', 'workspaces', 'flutter', 'face-sdk')
+  const envFile = join(root, 'envs.json')
+  const prevEnvs = process.env.ANGEL_MOBILEBRIDGE_ENVIRONMENTS
+  const prevDisableCli = process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI
+  const { startBridgeServer } = await import('./remote/bridge-server')
+  const { clearOrcaCliCache } = await import('./orca-cli')
+  const bridge = await startBridgeServer({ bind: '127.0.0.1', port: 0, token: 'bot-bridge-tok-123' })
+  try {
+    await mkdir(botHomeDir, { recursive: true })
+    await writeFile(join(botHomeDir, 'bot.json'), JSON.stringify({ id: 'bot-local-1', name: 'DemoBot' }))
+    await writeFile(join(botHomeDir, 'SOUL.md'), '# DemoBot\n\nManages the `DemoApp` iOS app.\n')
+
+    await mkdir(join(appWorktreeA, 'DemoApp.xcodeproj'), { recursive: true })
+    await mkdir(join(appWorktreeB, 'OtherApp.xcodeproj'), { recursive: true })
+    await mkdir(remoteBotHome, { recursive: true })
+    await mkdir(join(remoteFlutterWt, 'lib'), { recursive: true })
+    await writeFile(join(remoteFlutterWt, 'pubspec.yaml'), 'name: demo_remote_flutter\ndependencies:\n  flutter:\n    sdk: flutter\n')
+    await writeFile(join(remoteFlutterWt, 'lib', 'main.dart'), 'void main() {}\n')
+    await mkdir(join(remoteFlutterWt, 'ios', 'Runner.xcodeproj'), { recursive: true })
+
+    await writeFile(
+      envFile,
+      JSON.stringify({
+        environments: [{ id: 'env-bot', name: 'remote-mac', host: '127.0.0.1' }],
+        worktrees: {
+          local: [
+            {
+              id: 'wt-demo',
+              name: 'audit-roadmap',
+              branch: 'feat/audit',
+              path: appWorktreeA,
+              repo: 'DemoApp',
+              bot: 'DemoBot',
+              lastActivityAt: 2000
+            },
+            {
+              id: 'wt-other',
+              name: 'main',
+              branch: 'main',
+              path: appWorktreeB,
+              repo: 'OtherApp',
+              lastActivityAt: 1000
+            }
+          ],
+          'env-bot': [
+            {
+              id: 'folder:bot-remote-1',
+              name: 'FlutterBot',
+              branch: '',
+              path: remoteBotHome,
+              botOwned: true
+            },
+            {
+              id: 'wt-remote-fl',
+              name: 'face-sdk',
+              branch: 'feature/face-sdk',
+              path: remoteFlutterWt,
+              repo: 'flutter',
+              lastActivityAt: 3000
+            }
+          ]
+        },
+        bots: {
+          'env-bot': [
+            {
+              id: 'bot-r-1',
+              name: 'FlutterBot',
+              specialty: 'Handles the `flutter` mobile app builds and fixes.'
+            }
+          ]
+        }
+      })
+    )
+    process.env.ANGEL_MOBILEBRIDGE_ENVIRONMENTS = envFile
+    process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI = '1'
+    clearOrcaCliCache()
+
+    const host = mockHost({
+      results: {
+        'workspace.list': {
+          workspaces: [
+            { id: 'folder:bot-local-1', kind: 'folder', name: 'DemoBot', path: botHomeDir, branch: null, hostId: 'local' },
+            { id: 'wt-demo', kind: 'worktree', name: 'audit-roadmap', path: appWorktreeA, branch: 'feat/audit', project: 'DemoApp', hostId: 'local' },
+            { id: 'wt-other', kind: 'worktree', name: 'main', path: appWorktreeB, branch: 'main', project: 'OtherApp', hostId: 'local' }
+          ],
+          truncated: false
+        },
+        'workspace.readContext': {
+          workspaceId: 'folder:bot-local-1',
+          displayName: 'DemoBot',
+          branch: '',
+          terminals: []
+        },
+        'terminal.create': { terminalId: 'term-bot-run' }
+      },
+      settings: {
+        'remote.hosts': JSON.stringify({
+          'env-bot': { bridgeUrl: bridge.address, bridgeToken: 'bot-bridge-tok-123' }
+        })
+      }
+    })
+
+    const worker = await mountWorker(main, { host, events: ['workspace.changed'] })
+
+    // 1) Local Bot page auto-binds its bot-owned DemoApp worktree and discovers its Xcode project!
+    let s = await worker.request('state.get')
+    assert.equal(s.botContext?.name, 'DemoBot')
+    assert.equal(s.botContext?.targetPath, appWorktreeA)
+    assert.equal(s.workspace?.path, appWorktreeA)
+    assert.equal(s.projects.length, 1)
+    assert.equal(s.projects[0]?.label, 'DemoApp.xcodeproj')
+
+    // 2) Switching target via bot.selectWorkspace updates focused project and persists across focus changes.
+    s = await worker.request('bot.selectWorkspace', { path: appWorktreeB, id: 'wt-other' })
+    assert.equal(s.botContext?.targetPath, appWorktreeB)
+    assert.equal(s.workspace?.path, appWorktreeB)
+    assert.equal(s.projects[0]?.label, 'OtherApp.xcodeproj')
+
+    // 3) Build + ai.fix on Bot page routes directly to the Bot (`mode: 'bot'`)!
+    await worker.request('config.update', { scheme: 'OtherApp' })
+    const started = await worker.request('run')
+    assert.equal(started.run.phase, 'preparing')
+    const aiRes = await worker.request('ai.fix', {})
+    assert.equal(aiRes.sent, true)
+    assert.equal(aiRes.mode, 'bot')
+    assert.equal(aiRes.agent, 'DemoBot')
+    await worker.request('stop', {})
+
+    // 4) Switching to a Remote Bot page (`folder:bot-remote-1` on env-bot) resolves the remote folder,
+    //    auto-matches its `flutter` worktree from Bot specialty, and loads the remote Flutter project over Bridge!
+    await worker.emit('workspace.changed', {
+      context: { workspaceId: 'folder:bot-remote-1', displayName: 'FlutterBot', branch: '', terminals: [] }
+    })
+    await until(async () => (await worker.request('state.get')).botContext?.name === 'FlutterBot', 5_000)
+    const remoteState = await worker.request('state.get')
+    assert.equal(remoteState.botContext?.workspaceId, 'folder:bot-remote-1')
+    assert.equal(remoteState.botContext?.targetPath, remoteFlutterWt)
+    assert.equal(remoteState.workspace?.environment?.id, 'env-bot')
+    assert.equal(remoteState.projects.length, 1)
+    assert.equal(remoteState.projects[0]?.platform, 'flutter')
+    assert.equal(remoteState.projects[0]?.name, 'demo_remote_flutter')
+
+    // 5) Returning to the local Bot remembers the manually chosen `OtherApp` target!
+    await worker.emit('workspace.changed', {
+      context: { workspaceId: 'folder:bot-local-1', displayName: 'DemoBot', branch: '', terminals: [] }
+    })
+    await until(async () => (await worker.request('state.get')).botContext?.name === 'DemoBot', 5_000)
+    const backLocal = await worker.request('state.get')
+    assert.equal(backLocal.botContext?.targetPath, appWorktreeB)
+    assert.equal(backLocal.projects[0]?.label, 'OtherApp.xcodeproj')
+
+    await worker.deactivate()
+  } finally {
+    await bridge.close()
+    clearOrcaCliCache()
+    if (prevEnvs === undefined) delete process.env.ANGEL_MOBILEBRIDGE_ENVIRONMENTS
+    else process.env.ANGEL_MOBILEBRIDGE_ENVIRONMENTS = prevEnvs
+    if (prevDisableCli === undefined) delete process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI
+    else process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI = prevDisableCli
+    await rm(root, { recursive: true, force: true })
+  }
+})

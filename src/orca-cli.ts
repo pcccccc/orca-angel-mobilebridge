@@ -2,10 +2,13 @@
 // paired remote environments (`--environment`), remote worktree resolution, remote terminals,
 // and Orca's native Mobile Emulator pane (`orca emulator attach` / `devices`).
 import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { basename, join } from 'node:path'
 import { exec } from './exec'
+import { workDir } from './platforms/runner'
 import { isSafeHostname } from './remote/types'
-import type { AppleOsFamily, Device, RemoteEnvironment, WorkspaceInfo } from './types'
+import type { AppleOsFamily, BotWorkspaceOption, Device, RemoteEnvironment, WorkspaceInfo } from './types'
 
 type OrcaJsonEnvelope<T> = {
   ok?: boolean
@@ -18,7 +21,7 @@ const WORKTREE_SELECTOR_RE = /^(?:id|identity|folder|path|name|branch|issue):/
 /** True for empty or placeholder preview workspace IDs that must not be passed as `--worktree`. */
 export function isSyntheticWorkspaceId(workspaceId?: string): boolean {
   const trimmed = (workspaceId ?? '').trim()
-  return !trimmed || trimmed === 'local:preview' || trimmed.startsWith('remote:')
+  return !trimmed || trimmed === 'local:preview' || trimmed.startsWith('remote:') || trimmed.startsWith('repo:')
 }
 
 /** Formats a workspace ID as a valid Orca `--worktree` selector without double-prefixing
@@ -78,7 +81,26 @@ type RawEmulatorDevice = {
 
 type EnvFixture = {
   environments?: RemoteEnvironment[]
-  worktrees?: Record<string, { id: string; name: string; branch: string; path: string }[]>
+  worktrees?: Record<
+    string,
+    {
+      id: string
+      name: string
+      branch: string
+      path: string
+      repo?: string
+      repoId?: string
+      bot?: string
+      parentSelector?: string
+      botOwned?: boolean
+      lastActivityAt?: number
+    }[]
+  >
+  projectSetups?: Record<
+    string,
+    { id: string; projectId?: string; repoId?: string; displayName: string; path: string; kind?: string }[]
+  >
+  bots?: Record<string, { id: string; name: string; specialty?: string | null }[]>
   emulatorDevices?: Record<string, Device[]>
 }
 
@@ -86,10 +108,20 @@ const CACHE_TTL_MS = 15_000
 
 let envCache: { at: number; items: RemoteEnvironment[] } | null = null
 const worktreeCache = new Map<string, { at: number; items: WorkspaceInfo[] }>()
+const folderWorkspaceCache = new Map<string, { at: number; item: WorkspaceInfo | null }>()
 
 export function clearOrcaCliCache(): void {
   envCache = null
   worktreeCache.clear()
+  folderWorkspaceCache.clear()
+}
+
+/** True when a workspace id + path (or Orca `botOwned` flag) represents an Orca Bot home folder. */
+export function isBotFolderWorkspace(workspaceId?: string, folderPath?: string, botOwned?: boolean): boolean {
+  const id = (workspaceId ?? '').trim()
+  if (!id.startsWith('folder:')) return false
+  if (botOwned === true) return true
+  return Boolean(folderPath && /(?:^|[\\/])\.orca[\\/]bots(?:[\\/]|$)/.test(folderPath))
 }
 
 /** Resolves the `orca` executable even when the worker runs with a minimal PATH. */
@@ -204,13 +236,95 @@ function matchesWorkspaceId(candidateId: string, wantedId: string): boolean {
   )
 }
 
+type RawWorktreeShowResult = {
+  worktree?: {
+    id?: string
+    displayName?: string
+    name?: string
+    branch?: string | null
+    path?: string
+  }
+  botOwned?: boolean
+}
+
+/** Looks up a single workspace (including `folder:<id>` bot homes) via `orca worktree show`. */
+export async function showWorktree(
+  workspaceId: string,
+  env?: RemoteEnvironment
+): Promise<WorkspaceInfo | null> {
+  const fixture = await readFixture()
+  if (fixture) {
+    const key = env ? env.id : 'local'
+    const rows = fixture.worktrees?.[key] ?? (env ? fixture.worktrees?.[env.name] : undefined) ?? []
+    const hit = rows.find((w) => matchesWorkspaceId(w.id, workspaceId))
+    if (!hit) return null
+    const bot = isBotFolderWorkspace(hit.id, hit.path, hit.botOwned)
+    return {
+      id: hit.id,
+      name: hit.name,
+      branch: hit.branch,
+      path: hit.path,
+      ...(env ? { environment: env } : {}),
+      ...(bot ? { botHome: { workspaceId: hit.id, name: hit.name, homePath: hit.path } } : {})
+    }
+  }
+  if (process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI === '1') return null
+  const args = ['worktree', 'show', '--worktree', worktreeSelector(workspaceId)]
+  if (env) args.push('--environment', env.id)
+  const res = await runOrcaJson<RawWorktreeShowResult>(args, 12_000).catch(() => null)
+  const wt = res?.worktree
+  if (!wt?.id || !wt.path) return null
+  const name = wt.displayName || wt.name || wt.path.split('/').pop() || wt.id
+  const bot = isBotFolderWorkspace(wt.id, wt.path, res?.botOwned)
+  return {
+    id: wt.id,
+    name,
+    branch: stripBranchPrefix(wt.branch),
+    path: wt.path,
+    ...(env ? { environment: env } : {}),
+    ...(bot ? { botHome: { workspaceId: wt.id, name, homePath: wt.path } } : {})
+  }
+}
+
 /** Resolves a focused workspaceId that was not found in the local `workspace.list` by searching
- *  paired remote Orca environments. */
+ *  paired remote Orca environments (including remote `folder:<id>` Bot workspaces). */
 export async function findRemoteWorkspace(
   workspaceId: string,
   displayName?: string,
   branch?: string
 ): Promise<WorkspaceInfo | null> {
+  if (workspaceId.startsWith('folder:')) {
+    const cached = folderWorkspaceCache.get(workspaceId)
+    if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
+      return cached.item
+        ? {
+            ...cached.item,
+            name: displayName || cached.item.name,
+            ...(cached.item.botHome
+              ? { botHome: { ...cached.item.botHome, name: displayName || cached.item.botHome.name } }
+              : {})
+          }
+        : null
+    }
+    const envs = await listEnvironments(false).catch(() => [] as RemoteEnvironment[])
+    for (const env of envs) {
+      const shown = await showWorktree(workspaceId, env).catch(() => null)
+      if (shown) {
+        const mergedName = displayName || shown.name
+        const resolved: WorkspaceInfo = {
+          ...shown,
+          desktopId: workspaceId,
+          name: mergedName,
+          branch: branch || shown.branch,
+          ...(shown.botHome ? { botHome: { ...shown.botHome, name: mergedName } } : {})
+        }
+        folderWorkspaceCache.set(workspaceId, { at: Date.now(), item: resolved })
+        return resolved
+      }
+    }
+    folderWorkspaceCache.set(workspaceId, { at: Date.now(), item: null })
+    return null
+  }
   const search = async (force: boolean): Promise<WorkspaceInfo | null> => {
     const envs = await listEnvironments(force).catch(() => [] as RemoteEnvironment[])
     for (const env of envs) {
@@ -228,6 +342,316 @@ export async function findRemoteWorkspace(
     return null
   }
   return (await search(false)) ?? (await search(true))
+}
+
+export type RawBotTargetCandidate = {
+  id: string
+  name: string
+  branch: string
+  path: string
+  repo?: string
+  repoId?: string
+  projectId?: string
+  bot?: string
+  parentSelector?: string
+  isProjectRoot?: boolean
+  lastActivityAt?: number
+}
+
+export type BotTargetHints = {
+  botWorkspaceId: string
+  botName: string
+  specialty?: string | null
+  skillProjectIds?: readonly string[]
+  boundProjectId?: string
+}
+
+const STOP_WORDS = new Set([
+  'app',
+  'bot',
+  'dev',
+  'git',
+  'ios',
+  'main',
+  'repo',
+  'code',
+  'orca',
+  'test',
+  'work',
+  'master',
+  'develop',
+  'android',
+  'project',
+  'workspace'
+])
+
+/** Ranks and deduplicates candidate worktrees/project repos on a Bot's host by relevance. */
+export function rankBotTargetOptions(
+  candidates: readonly RawBotTargetCandidate[],
+  hints: BotTargetHints
+): BotWorkspaceOption[] {
+  const skillSet = new Set((hints.skillProjectIds ?? []).filter(Boolean))
+  const boundProjectId = hints.boundProjectId?.trim() || undefined
+  const botNameLower = hints.botName.trim().toLowerCase()
+  const specialty = (hints.specialty ?? '').trim()
+
+  // Backticked repo/project identifiers in SOUL.md/specialty (e.g. "`flutter`", "`NewPathOnline_iOS`") are high-signal.
+  const backtickTokens = new Set<string>()
+  for (const m of specialty.matchAll(/`([^`\n]{2,80})`/g)) {
+    const tok = m[1]!.trim().toLowerCase()
+    if (tok && tok.length >= 2) backtickTokens.add(tok)
+  }
+  const looseTokens = new Set<string>()
+  for (const raw of [hints.botName, specialty]) {
+    for (const m of raw.matchAll(/[A-Za-z0-9][A-Za-z0-9._-]{2,}/g)) {
+      const tok = m[0]!.toLowerCase()
+      if (!STOP_WORDS.has(tok)) looseTokens.add(tok)
+    }
+  }
+
+  // Deduplicate by filesystem path: keep real worktree entries ahead of project-root entries,
+  // while always merging bot ownership / repo / project metadata across sources.
+  const byPath = new Map<string, RawBotTargetCandidate>()
+  for (const c of candidates) {
+    if (!c.path || c.name === '~' || c.repo === '~') continue
+    const existing = byPath.get(c.path)
+    if (!existing) {
+      byPath.set(c.path, { ...c })
+      continue
+    }
+    const preferIncoming = Boolean(existing.isProjectRoot && !c.isProjectRoot)
+    const primary = preferIncoming ? c : existing
+    const secondary = preferIncoming ? existing : c
+    byPath.set(c.path, {
+      ...secondary,
+      ...primary,
+      repo: primary.repo || secondary.repo,
+      repoId: primary.repoId || secondary.repoId,
+      projectId: primary.projectId || secondary.projectId,
+      bot: primary.bot || secondary.bot,
+      parentSelector: primary.parentSelector || secondary.parentSelector,
+      lastActivityAt: Math.max(primary.lastActivityAt ?? 0, secondary.lastActivityAt ?? 0) || undefined,
+      isProjectRoot: Boolean(existing.isProjectRoot && c.isProjectRoot)
+    })
+  }
+
+  type Scored = { opt: BotWorkspaceOption; tier: number; subScore: number }
+  const scored: Scored[] = []
+  for (const c of byPath.values()) {
+    const botOwned = Boolean(
+      (c.bot && c.bot.trim().toLowerCase() === botNameLower) ||
+        (c.parentSelector && c.parentSelector === hints.botWorkspaceId)
+    )
+    const exactBinding = Boolean(
+      (boundProjectId && c.projectId === boundProjectId) ||
+        (c.repoId && skillSet.has(c.repoId))
+    )
+    const repoLower = (c.repo ?? '').trim().toLowerCase()
+    const nameLower = c.name.trim().toLowerCase()
+    const baseLower = basename(c.path).toLowerCase()
+    const labels = [repoLower, nameLower, baseLower].filter(Boolean)
+
+    const backtickMatch =
+      backtickTokens.size > 0 &&
+      labels.some((lbl) => backtickTokens.has(lbl))
+    const nameTokenMatch =
+      !backtickMatch &&
+      ((repoLower.length >= 3 && botNameLower.includes(repoLower)) ||
+        (looseTokens.size > 0 && labels.some((lbl) => looseTokens.has(lbl))))
+
+    const recommended = exactBinding || botOwned || backtickMatch || nameTokenMatch
+    const tier = exactBinding ? 0 : botOwned ? 1 : backtickMatch ? 2 : nameTokenMatch ? 3 : 4
+    const subScore = (c.isProjectRoot ? 0 : 1) * 10
+    scored.push({
+      tier,
+      subScore,
+      opt: {
+        id: c.id,
+        name: c.name,
+        branch: c.branch,
+        path: c.path,
+        ...(c.repo ? { repo: c.repo } : {}),
+        ...(botOwned ? { botOwned: true } : {}),
+        ...(c.isProjectRoot ? { isProjectRoot: true } : {}),
+        ...(recommended ? { recommended: true } : {}),
+        ...(c.lastActivityAt ? { lastActivityAt: c.lastActivityAt } : {})
+      }
+    })
+  }
+
+  scored.sort((a, b) => {
+    if (a.tier !== b.tier) return a.tier - b.tier
+    if (a.subScore !== b.subScore) return b.subScore - a.subScore
+    const actDiff = (b.opt.lastActivityAt ?? 0) - (a.opt.lastActivityAt ?? 0)
+    if (actDiff !== 0) return actDiff
+    const repoDiff = (a.opt.repo ?? a.opt.name).localeCompare(b.opt.repo ?? b.opt.name)
+    if (repoDiff !== 0) return repoDiff
+    return a.opt.name.localeCompare(b.opt.name)
+  })
+  return scored.map((s) => s.opt)
+}
+
+type RawWorktreePsRow = {
+  workspaceKind?: string
+  worktreeId?: string
+  repoId?: string
+  repo?: string
+  path?: string
+  branch?: string | null
+  displayName?: string
+  isArchived?: boolean
+  bot?: string
+  botHome?: boolean
+  lastActivityAt?: number
+  parent?: { selector?: string } | null
+}
+
+type RawProjectSetupRow = {
+  id?: string
+  projectId?: string
+  repoId?: string
+  displayName?: string
+  path?: string
+  kind?: string
+}
+
+type RawBotRosterRow = {
+  id?: string
+  name?: string
+  specialty?: string | null
+  server?: { name?: string; on?: string }
+}
+
+/** Lists and ranks selectable worktrees & project repositories on a Bot's host (local or remote). */
+export async function listBotTargetOptions(options: {
+  botWorkspaceId: string
+  botName: string
+  env?: RemoteEnvironment
+  extraCandidates?: readonly RawBotTargetCandidate[]
+  localHints?: { specialty?: string | null; skillProjectIds?: readonly string[]; boundProjectId?: string }
+}): Promise<BotWorkspaceOption[]> {
+  const candidates: RawBotTargetCandidate[] = [...(options.extraCandidates ?? [])]
+  let specialty = options.localHints?.specialty ?? null
+
+  const fixture = await readFixture()
+  if (fixture) {
+    const key = options.env ? options.env.id : 'local'
+    const wts = fixture.worktrees?.[key] ?? (options.env ? fixture.worktrees?.[options.env.name] : undefined) ?? []
+    for (const w of wts) {
+      if (w.id.startsWith('folder:')) continue
+      candidates.push({
+        id: w.id,
+        name: w.name,
+        branch: w.branch,
+        path: w.path,
+        ...(w.repo ? { repo: w.repo } : {}),
+        ...(w.repoId ? { repoId: w.repoId } : {}),
+        ...(w.bot ? { bot: w.bot } : {}),
+        ...(w.parentSelector ? { parentSelector: w.parentSelector } : {}),
+        ...(w.lastActivityAt ? { lastActivityAt: w.lastActivityAt } : {})
+      })
+    }
+    const setups = fixture.projectSetups?.[key] ?? (options.env ? fixture.projectSetups?.[options.env.name] : undefined) ?? []
+    for (const s of setups) {
+      if (s.kind === 'folder' && s.displayName === '~') continue
+      candidates.push({
+        id: `repo:${s.repoId || s.id}`,
+        name: s.displayName,
+        branch: '',
+        path: s.path,
+        repo: s.displayName,
+        repoId: s.repoId || s.id,
+        projectId: s.projectId,
+        isProjectRoot: true
+      })
+    }
+    if (!specialty) {
+      const bots = fixture.bots?.[key] ?? (options.env ? fixture.bots?.[options.env.name] : undefined) ?? []
+      const hit = bots.find((b) => b.name.toLowerCase() === options.botName.toLowerCase())
+      if (hit?.specialty) specialty = hit.specialty
+    }
+    return rankBotTargetOptions(candidates, {
+      botWorkspaceId: options.botWorkspaceId,
+      botName: options.botName,
+      specialty,
+      skillProjectIds: options.localHints?.skillProjectIds,
+      boundProjectId: options.localHints?.boundProjectId
+    })
+  }
+
+  if (process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI === '1') {
+    return rankBotTargetOptions(candidates, {
+      botWorkspaceId: options.botWorkspaceId,
+      botName: options.botName,
+      specialty,
+      skillProjectIds: options.localHints?.skillProjectIds,
+      boundProjectId: options.localHints?.boundProjectId
+    })
+  }
+
+  const envArgs = options.env ? ['--environment', options.env.id] : []
+  const [psRes, setupRes, botRes] = await Promise.all([
+    runOrcaJson<{ worktrees?: RawWorktreePsRow[] }>(['worktree', 'ps', '--limit', '80', ...envArgs], 15_000).catch(
+      () => null
+    ),
+    runOrcaJson<{ setups?: RawProjectSetupRow[] }>(['project', 'setups', ...envArgs], 12_000).catch(() => null),
+    !specialty
+      ? runOrcaJson<{ bots?: RawBotRosterRow[] }>(['bot', 'list', ...envArgs], 10_000).catch(() => null)
+      : Promise.resolve(null)
+  ])
+
+  const projectIdByRepo = new Map<string, string>()
+  for (const s of setupRes?.setups ?? []) {
+    if (!s.path || !s.displayName) continue
+    if (s.repoId && s.projectId) projectIdByRepo.set(s.repoId, s.projectId)
+    if (s.kind === 'folder' && s.displayName === '~') continue
+    candidates.push({
+      id: `repo:${s.repoId || s.id || s.displayName}`,
+      name: s.displayName,
+      branch: '',
+      path: s.path,
+      repo: s.displayName,
+      ...(s.repoId ? { repoId: s.repoId } : {}),
+      ...(s.projectId ? { projectId: s.projectId } : {}),
+      isProjectRoot: true
+    })
+  }
+
+  for (const w of psRes?.worktrees ?? []) {
+    if (w.isArchived || w.botHome || w.workspaceKind === 'folder-workspace') continue
+    if (!w.worktreeId || !w.path || w.worktreeId.startsWith('folder:')) continue
+    if (w.displayName === '~' || w.repo === '~') continue
+    candidates.push({
+      id: w.worktreeId,
+      name: w.displayName || basename(w.path) || w.worktreeId,
+      branch: stripBranchPrefix(w.branch),
+      path: w.path,
+      ...(w.repo ? { repo: w.repo } : {}),
+      ...(w.repoId ? { repoId: w.repoId } : {}),
+      ...(w.repoId && projectIdByRepo.get(w.repoId) ? { projectId: projectIdByRepo.get(w.repoId) } : {}),
+      ...(w.bot ? { bot: w.bot } : {}),
+      ...(w.parent?.selector ? { parentSelector: w.parent.selector } : {}),
+      ...(typeof w.lastActivityAt === 'number' ? { lastActivityAt: w.lastActivityAt } : {})
+    })
+  }
+
+  if (!specialty && botRes?.bots) {
+    const match = botRes.bots.find((b) => {
+      if (!b.name || b.name.toLowerCase() !== options.botName.toLowerCase()) return false
+      // When listing local bots without --environment, prefer bots without a remote `server` tag.
+      if (!options.env && b.server) return false
+      return true
+    })
+    if (match?.specialty) specialty = match.specialty
+  }
+
+  return rankBotTargetOptions(candidates, {
+    botWorkspaceId: options.botWorkspaceId,
+    botName: options.botName,
+    specialty,
+    skillProjectIds: options.localHints?.skillProjectIds,
+    boundProjectId: options.localHints?.boundProjectId
+  })
 }
 
 /** Creates a terminal tab in a paired remote environment's worktree. */
@@ -651,10 +1075,51 @@ type RawInstalledAgent = {
 
 export type SendToAgentResult = {
   sent: boolean
-  mode?: 'chat' | 'launched'
+  mode?: 'chat' | 'launched' | 'bot'
   agent?: string
   title?: string
   message?: string
+}
+
+/** Sends a build failure or crash diagnostic handoff directly to an Orca Bot (local or paired server). */
+export async function sendPromptToBot(options: {
+  botName: string
+  envName?: string
+  subject: string
+  prompt: string
+}): Promise<SendToAgentResult> {
+  if (process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI === '1') {
+    return { sent: true, mode: 'bot', agent: options.botName }
+  }
+  const tmpFile = join(await workDir(), `bot-fix-${randomBytes(6).toString('hex')}.txt`)
+  try {
+    await writeFile(tmpFile, options.prompt, { encoding: 'utf8', mode: 0o600 })
+    const args = [
+      'orchestration',
+      'send',
+      '--to',
+      `bot:${options.botName}`,
+      '--type',
+      'handoff',
+      '--subject',
+      options.subject,
+      '--body-file',
+      tmpFile
+    ]
+    if (options.envName) {
+      args.push('--on', options.envName)
+    }
+    await runOrcaJson(args, 20_000)
+    return {
+      sent: true,
+      mode: 'bot',
+      agent: options.botName
+    }
+  } catch (e) {
+    return { sent: false, message: (e as Error).message }
+  } finally {
+    await rm(tmpFile, { force: true }).catch(() => undefined)
+  }
 }
 
 /** Sends a build failure or crash diagnostic prompt to the active chat agent in `workspaceId`,
