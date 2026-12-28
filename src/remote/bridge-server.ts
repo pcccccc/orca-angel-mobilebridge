@@ -356,7 +356,9 @@ export const ANDROID_KEY_INPUT_CODES: Record<string, number> = {
   ArrowLeft: 21,
   ArrowRight: 22,
   Home: 122,
-  End: 123
+  End: 123,
+  PageUp: 92,
+  PageDown: 93
 }
 
 export const ALLOWED_KEYS = new Set(Object.keys(ANDROID_KEY_INPUT_CODES))
@@ -710,7 +712,7 @@ async function runOrcaEmulatorCmd(orcaBin: string, args: string[], timeoutMs = 1
     await exec(orcaBin, args, { timeoutMs })
   } catch (e) {
     const err = e as Error & { stdout?: string; stderr?: string }
-    const raw = err.stdout || err.message || ''
+    const raw = err.stdout || err.stderr || err.message || ''
     const start = raw.indexOf('{')
     if (start >= 0) {
       try {
@@ -725,6 +727,83 @@ async function runOrcaEmulatorCmd(orcaBin: string, args: string[], timeoutMs = 1
     }
     throw e
   }
+}
+
+const UNSUPPORTED_KEY_CMD_CODES = new Set([
+  'incompatible_runtime',
+  'unknown_command',
+  'unknown_subcommand',
+  'unknown_method',
+  'method_not_found',
+  'unsupported',
+  'not_implemented'
+])
+
+/** Detects errors returned when the local/remote Orca binary or daemon predates `orca emulator key` (v1.4.324+). */
+export function isOrcaEmulatorKeyUnsupportedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const e = err as { code?: unknown; status?: unknown; message?: unknown; stdout?: unknown; stderr?: unknown }
+  if (e.code === 'emulator_input_blocked' || e.status === 409) return false
+  if (e.code === 'emulator_no_active') return false
+  if (typeof e.code === 'string' && UNSUPPORTED_KEY_CMD_CODES.has(e.code)) return true
+  const text = `${String(e.message ?? '')}\n${String(e.stdout ?? '')}\n${String(e.stderr ?? '')}`
+  if (/\btoo old\b[^\n]*\bemulator key\b|\bincompatible_runtime\b/i.test(text)) return true
+  if (/\b(unknown|unrecognized|invalid)\s+(?:\w+\s+)?(?:sub)?command\b/i.test(text)) return true
+  if (/\b(unknown method|method not found|not supported|unsupported)\b/i.test(text)) return true
+  if (/\busage:\s*orca\s+emulator\b/i.test(text) && !/\bkey\b/i.test(text.split('\n')[0] ?? '')) return true
+  return false
+}
+
+type NativeKeySupportEntry = { supported: boolean; expiresAt: number }
+const orcaEmulatorKeySupportCache = new Map<string, NativeKeySupportEntry>()
+
+export function clearOrcaEmulatorKeySupportCache(): void {
+  orcaEmulatorKeySupportCache.clear()
+}
+
+async function tryNativeOrcaEmulatorKey(
+  orcaBin: string,
+  session: PreviewSession,
+  key: string,
+  count: number,
+  scope: string[]
+): Promise<boolean> {
+  const cached = orcaEmulatorKeySupportCache.get(orcaBin)
+  if (cached && !cached.supported && cached.expiresAt > Date.now()) {
+    return false
+  }
+  const args = ['emulator', 'key', key, ...scope]
+  const sendOnce = async (allowReattach: boolean): Promise<boolean> => {
+    try {
+      await runOrcaEmulatorCmd(orcaBin, args, 10_000)
+      return true
+    } catch (e) {
+      const err = e as { code?: string; status?: number }
+      if (err.code === 'emulator_input_blocked' || err.status === 409) throw e
+      if (isOrcaEmulatorKeyUnsupportedError(e)) {
+        orcaEmulatorKeySupportCache.set(orcaBin, { supported: false, expiresAt: Date.now() + 60_000 })
+        return false
+      }
+      if (err.code === 'emulator_no_active' && allowReattach) {
+        const reattached = await attachLocalEmulatorStream(session.udid, session.workspaceId).catch(() => null)
+        if (reattached?.streamUrl) {
+          session.streamUrl = reattached.streamUrl
+          return sendOnce(false)
+        }
+        return false
+      }
+      if (err.code === 'emulator_no_active') {
+        return false
+      }
+      throw e
+    }
+  }
+  for (let i = 0; i < count; i++) {
+    const ok = await sendOnce(i === 0)
+    if (!ok) return false
+  }
+  orcaEmulatorKeySupportCache.set(orcaBin, { supported: true, expiresAt: Date.now() + 300_000 })
+  return true
 }
 
 async function unblockIosSimulatorInput(session: PreviewSession): Promise<void> {
@@ -869,6 +948,8 @@ async function dispatchPreviewInput(session: PreviewSession, body: Record<string
     if (session.platform === 'android') {
       const code = ANDROID_KEY_INPUT_CODES[key]!
       if (!cliDisabled) {
+        const sentNative = await tryNativeOrcaEmulatorKey(orcaBin, session, key, count, scope)
+        if (sentNative) return
         for (let i = 0; i < count; i++) {
           await runOrca(['emulator', 'exec', '--command', `input keyevent ${code}`, ...scope])
         }
@@ -884,6 +965,13 @@ async function dispatchPreviewInput(session: PreviewSession, body: Record<string
         return
       }
     }
+    // Orca 1.4.324+ natively delivers all 14 named keys over the active iOS/tvOS simulator stream
+    // (including hardware Backspace/Delete/Escape/Arrow/Home/End/PageUp/PageDown with soft keyboard hidden).
+    if (!cliDisabled) {
+      const sentNative = await tryNativeOrcaEmulatorKey(orcaBin, session, key, count, scope)
+      if (sentNative) return
+    }
+    // Graceful fallback for older Orca hosts (< 1.4.324) that predate `orca emulator key`.
     if (key === 'Enter' || key === 'Tab' || key === 'Space') {
       const ch = key === 'Enter' ? '\n' : key === 'Tab' ? '\t' : ' '
       const seq = ch.repeat(count)

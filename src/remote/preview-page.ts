@@ -333,7 +333,7 @@ export function renderPreviewHtml(opts: PreviewPageOptions): string {
       <span class="kbd-live-dot" aria-hidden="true"></span>
       <input id="type-input" type="text" placeholder="Live keyboard — type directly…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
       <div class="kbd-actions">
-        <button type="button" id="btn-kbd-bksp" class="kbd-key" data-tip="${isAndroid ? 'Backspace' : 'Backspace (iOS requires on-screen keyboard)'}" aria-label="Backspace"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M7.6 5.2h8.2a1.6 1.6 0 0 1 1.6 1.6v6.4a1.6 1.6 0 0 1-1.6 1.6H7.6L3 10l4.6-4.8Z"/><path d="M10.2 8.2 13.8 11.8M13.8 8.2 10.2 11.8"/></svg></button>
+        <button type="button" id="btn-kbd-bksp" class="kbd-key" data-tip="Backspace" aria-label="Backspace"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M7.6 5.2h8.2a1.6 1.6 0 0 1 1.6 1.6v6.4a1.6 1.6 0 0 1-1.6 1.6H7.6L3 10l4.6-4.8Z"/><path d="M10.2 8.2 13.8 11.8M13.8 8.2 10.2 11.8"/></svg></button>
         <button type="button" id="btn-kbd-enter" class="kbd-key" data-tip="Enter" aria-label="Enter"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15.4 5.5v4.3a1.8 1.8 0 0 1-1.8 1.8H5.4"/><path d="M8.3 8.7 5.2 11.6l3.1 2.9"/></svg></button>
         <span class="kbd-sep"></span>
         <button type="button" id="btn-kbd-close" class="kbd-key muted" data-tip="Close Keyboard (Esc)" aria-label="Close Keyboard"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M6.2 6.2 13.8 13.8M13.8 6.2 6.2 13.8"/></svg></button>
@@ -686,7 +686,7 @@ function finishDrag(ev) {
   if (dist < 8) {
     const p = pt || { x: state.points[0].x, y: state.points[0].y, px: state.lastPx, py: state.lastPy };
     showRipple(p.px, p.py);
-    iosBkspUnsupportedUntil = 0;
+    iosUnsupportedKeysUntil.delete('Backspace');
     void sendInput({ action: 'tap', x: p.x, y: p.y });
   } else {
     const endPt = pt ? { x: pt.x, y: pt.y } : state.points[state.points.length - 1];
@@ -814,9 +814,8 @@ if (btnMore && morePop) {
   });
 }
 
-const SPECIAL_LIVE_KEYS = new Set(['Backspace', 'Delete', 'Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
-const IOS_UNSUPPORTED_KEYS = new Set(['Delete', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End']);
-const ALWAYS_UNSUPPORTED_KEYS = new Set(['PageUp', 'PageDown', 'Insert', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12']);
+const SPECIAL_LIVE_KEYS = new Set(['Backspace', 'Delete', 'Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown']);
+const ALWAYS_UNSUPPORTED_KEYS = new Set(['Insert', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12']);
 const UNSUPPORTED_EDIT_SHORTCUT_KEYS = new Set(['a', 'c', 'x', 'z', 'backspace', 'delete', 'enter', 'arrowleft', 'arrowright', 'arrowup', 'arrowdown']);
 const IS_MAC_HOST = /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent || '');
 let keyQueue = [];
@@ -824,7 +823,7 @@ let keyDraining = false;
 let keyComposing = false;
 let keyPulseTimer = null;
 let lastKeyWarnAt = 0;
-let iosBkspUnsupportedUntil = 0;
+const iosUnsupportedKeysUntil = new Map();
 
 function displayKeyName(key) {
   const map = { Backspace: '⌫ Backspace', Delete: 'Delete', Enter: '↵ Enter', Tab: 'Tab', Escape: 'Esc', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown' };
@@ -902,12 +901,13 @@ function enqueueKeyEvent(key, opts) {
   }
   if (!SPECIAL_LIVE_KEYS.has(key)) return;
   const isIosNonTv = !CFG.isAndroid && !CFG.isTv;
-  if (isIosNonTv && IOS_UNSUPPORTED_KEYS.has(key)) {
-    warnUnsupportedInput(displayKeyName(key) + ' is not supported by Orca iOS Simulator CLI yet', isRepeat);
-    return;
-  }
-  if (isIosNonTv && key === 'Backspace' && Date.now() < iosBkspUnsupportedUntil) {
-    warnUnsupportedInput('iOS Simulator CLI cannot send hardware Backspace while the on-screen keyboard is hidden', isRepeat);
+  if (isIosNonTv && (iosUnsupportedKeysUntil.get(key) || 0) > Date.now()) {
+    warnUnsupportedInput(
+      key === 'Backspace'
+        ? 'iOS Simulator CLI cannot send hardware Backspace while the on-screen keyboard is hidden'
+        : displayKeyName(key) + ' is not supported by Orca iOS Simulator CLI yet',
+      isRepeat
+    );
     return;
   }
   const tail = keyQueue[keyQueue.length - 1];
@@ -929,7 +929,7 @@ async function drainKeyQueue() {
       const payload = item.kind === 'text' ? { action: 'type', text: item.text } : { action: 'key', key: item.key, count: item.count };
       const res = await sendInput(payload, { silentUnsupported: true, returnDetail: true });
       if (res && typeof res === 'object' && res.code === 'ios_key_unsupported') {
-        if (item.key === 'Backspace') iosBkspUnsupportedUntil = Date.now() + 6000;
+        iosUnsupportedKeysUntil.set(item.key, Date.now() + 6000);
         warnUnsupportedInput(
           item.key === 'Backspace'
             ? 'iOS Simulator CLI cannot send hardware Backspace while the on-screen keyboard is hidden'

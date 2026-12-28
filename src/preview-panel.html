@@ -1454,12 +1454,7 @@ function applyStaticI18n() {
   const connSpan = connectingEl.querySelector('span:last-child');
   if (connSpan) connSpan.textContent = t('preview.connectingDisplay', null, 'Connecting to display…');
   typeInputEl.setAttribute('placeholder', t('preview.livePlaceholder', null, 'Live keyboard — type directly…'));
-  setTip(
-    btnKbdBksp,
-    current && current.platform !== 'android'
-      ? t('preview.backspaceIosTip', null, 'Backspace (iOS requires on-screen keyboard)')
-      : t('preview.backspace', null, 'Backspace')
-  );
+  setTip(btnKbdBksp, t('preview.backspace', null, 'Backspace'));
   setTip(btnKbdEnter, t('preview.enter', null, 'Enter'));
   setTip(btnKbdClose, t('preview.closeKeyboard', null, 'Close Keyboard (Esc)'));
 
@@ -1899,12 +1894,7 @@ function applyState(s) {
   deckIosEl.classList.toggle('visible', !isAndroid && !isTv);
   deckTvEl.classList.toggle('visible', isTv);
   deckAndroidEl.classList.toggle('visible', isAndroid);
-  setTip(
-    btnKbdBksp,
-    !isAndroid
-      ? t('preview.backspaceIosTip', null, 'Backspace (iOS requires on-screen keyboard)')
-      : t('preview.backspace', null, 'Backspace')
-  );
+  setTip(btnKbdBksp, t('preview.backspace', null, 'Backspace'));
 
   // iPhone Duo: Right pill expands from solo Rotate circle into [Rotate | Closed · Book · Open]
   iosRightPill.classList.toggle('solo', !isDuo);
@@ -2843,7 +2833,7 @@ function bindInteractiveSurface(el, surfaceKind) {
     if (dist < 8) {
       const p = pt || { x: state.points[0].x, y: state.points[0].y, px: state.lastPx, py: state.lastPy, clip: state.clip };
       showRipple(p.px, p.py, p.clip);
-      iosBkspUnsupportedUntil = 0;
+      iosUnsupportedKeysUntil.delete('Backspace');
       void sendInput({ action: 'tap', x: p.x, y: p.y });
     } else {
       const endPt = pt ? { x: pt.x, y: pt.y } : state.points[state.points.length - 1];
@@ -3496,15 +3486,10 @@ document.addEventListener('click', (ev) => {
 const SPECIAL_LIVE_KEYS = new Set([
   'Backspace', 'Delete', 'Enter', 'Tab', 'Escape',
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-  'Home', 'End'
-]);
-const IOS_UNSUPPORTED_KEYS = new Set([
-  'Delete', 'Escape',
-  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-  'Home', 'End'
+  'Home', 'End', 'PageUp', 'PageDown'
 ]);
 const ALWAYS_UNSUPPORTED_KEYS = new Set([
-  'PageUp', 'PageDown', 'Insert',
+  'Insert',
   'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12'
 ]);
 const UNSUPPORTED_EDIT_SHORTCUT_KEYS = new Set([
@@ -3518,11 +3503,11 @@ let keyDraining = false;
 let keyComposing = false;
 let keyPulseTimer = null;
 let lastKeyWarnAt = 0;
-let iosBkspUnsupportedUntil = 0;
+const iosUnsupportedKeysUntil = new Map();
 
 function clearKeyQueue() {
   keyQueue = [];
-  iosBkspUnsupportedUntil = 0;
+  iosUnsupportedKeysUntil.clear();
   kbdPopEl.classList.remove('busy');
 }
 
@@ -3653,17 +3638,12 @@ function enqueueKeyEvent(key, opts) {
   }
   if (!SPECIAL_LIVE_KEYS.has(key)) return;
   const isIosNonTv = current.platform !== 'android' && current.osFamily !== 'tvos';
-  if (isIosNonTv && IOS_UNSUPPORTED_KEYS.has(key)) {
+  if (isIosNonTv && (iosUnsupportedKeysUntil.get(key) || 0) > Date.now()) {
     const label = displayKeyName(key);
     warnUnsupportedInput(
-      t('preview.iosKeyHint', { key: label }, label + ' is not supported by Orca iOS Simulator CLI yet'),
-      isRepeat
-    );
-    return;
-  }
-  if (isIosNonTv && key === 'Backspace' && Date.now() < iosBkspUnsupportedUntil) {
-    warnUnsupportedInput(
-      t('preview.iosBackspaceHint', null, 'iOS Simulator CLI cannot send hardware Backspace while the on-screen keyboard is hidden'),
+      key === 'Backspace'
+        ? t('preview.iosBackspaceHint', null, 'iOS Simulator CLI cannot send hardware Backspace while the on-screen keyboard is hidden')
+        : t('preview.iosKeyHint', { key: label }, label + ' is not supported by Orca iOS Simulator CLI yet'),
       isRepeat
     );
     return;
@@ -3692,9 +3672,7 @@ async function drainKeyQueue() {
       const res = await sendInput(payload, false, { silentUnsupported: true, returnDetail: true });
       if (deviceKey !== genKey) break;
       if (res && typeof res === 'object' && res.code === 'ios_key_unsupported') {
-        if (item.key === 'Backspace') {
-          iosBkspUnsupportedUntil = Date.now() + 6000;
-        }
+        iosUnsupportedKeysUntil.set(item.key, Date.now() + 6000);
         warnUnsupportedInput(
           item.key === 'Backspace'
             ? t('preview.iosBackspaceHint', null, 'iOS Simulator CLI cannot send hardware Backspace while the on-screen keyboard is hidden')

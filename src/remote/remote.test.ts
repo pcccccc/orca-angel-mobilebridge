@@ -13,7 +13,9 @@ import { BridgeClient } from './bridge-client'
 import {
   buildAndroidTextShellCommands,
   buildEmulatorDeviceScope,
+  clearOrcaEmulatorKeySupportCache,
   findIosKeyboardDeleteCoords,
+  isOrcaEmulatorKeyUnsupportedError,
   isServeSimAscii,
   startBridgeServer
 } from './bridge-server'
@@ -1263,6 +1265,8 @@ test('Bridge preview /input handles live key actions across Android, iOS, and tv
     assert.equal((await postInput(androidPrep.previewUrl, { action: 'key', key: 'Backspace', count: 3 })).status, 200)
     assert.equal((await postInput(androidPrep.previewUrl, { action: 'key', key: 'Enter' })).status, 200)
     assert.equal((await postInput(androidPrep.previewUrl, { action: 'key', key: 'ArrowLeft' })).status, 200)
+    assert.equal((await postInput(androidPrep.previewUrl, { action: 'key', key: 'PageUp' })).status, 200)
+    assert.equal((await postInput(androidPrep.previewUrl, { action: 'key', key: 'PageDown' })).status, 200)
     assert.equal((await postInput(androidPrep.previewUrl, { action: 'key', key: 'BadKey' })).status, 400)
 
     const iosPrep = await client.preparePreview({
@@ -1494,5 +1498,183 @@ test('PreviewStreamPump recovers MJPEG from snapshot fallback and detects Duo in
   } finally {
     pump.close()
     await new Promise<void>((r) => server.close(() => r()))
+  }
+})
+
+test('Bridge preview /input uses native `orca emulator key` on Orca 1.4.324+ and falls back cleanly on older hosts', async () => {
+  assert.equal(isOrcaEmulatorKeyUnsupportedError({ code: 'incompatible_runtime', message: 'too old' }), true)
+  assert.equal(isOrcaEmulatorKeyUnsupportedError({ message: 'Unknown command: key' }), true)
+  assert.equal(isOrcaEmulatorKeyUnsupportedError({ message: 'The Orca running these emulators is too old for `emulator key`.' }), true)
+  assert.equal(isOrcaEmulatorKeyUnsupportedError({ code: 'emulator_input_blocked', status: 409, message: 'blocked' }), false)
+  assert.equal(isOrcaEmulatorKeyUnsupportedError({ code: 'emulator_no_active', message: 'No active emulator stream' }), false)
+
+  const tempRoot = await mkdtemp(join(tmpdir(), 'mobilebridge-native-key-'))
+  const logNew = join(tempRoot, 'orca-new.log')
+  const flagFile = join(tempRoot, 'reattached.flag')
+  const mockNewOrca = join(tempRoot, 'mock-orca-new.sh')
+  await writeFile(
+    mockNewOrca,
+    `#!/bin/sh
+echo "$*" >> ${JSON.stringify(logNew)}
+case "$*" in
+  *"emulator attach"*)
+    touch ${JSON.stringify(flagFile)}
+    echo '{"ok":true,"result":{"attached":true,"info":{"streamUrl":"http://127.0.0.1:3100/helper/SIM-KEY/stream.mjpeg"}}}'
+    exit 0
+    ;;
+  *"emulator key Backspace --device SIM-REATTACH"*)
+    if [ ! -f ${JSON.stringify(flagFile)} ]; then
+      echo '{"ok":false,"error":{"code":"emulator_no_active","message":"No active emulator stream for key input"}}'
+      exit 1
+    fi
+    echo '{"ok":true,"result":{"ok":true}}'
+    exit 0
+    ;;
+  *"emulator key Escape --device SIM-BLOCKED"*)
+    echo '{"ok":false,"error":{"code":"emulator_input_blocked","message":"Touch blocked by Device Hub"}}'
+    exit 1
+    ;;
+  *"emulator key"*)
+    echo '{"ok":true,"result":{"ok":true}}'
+    exit 0
+    ;;
+  *)
+    echo '{"ok":true,"result":{}}'
+    exit 0
+    ;;
+esac
+`,
+    { mode: 0o755 }
+  )
+
+  const logOld = join(tempRoot, 'orca-old.log')
+  const mockOldOrca = join(tempRoot, 'mock-orca-old.sh')
+  await writeFile(
+    mockOldOrca,
+    `#!/bin/sh
+echo "$*" >> ${JSON.stringify(logOld)}
+case "$*" in
+  *"emulator attach"*)
+    echo '{"ok":true,"result":{"attached":true,"info":{"streamUrl":"http://127.0.0.1:3100/helper/SIM-OLD/stream.mjpeg"}}}'
+    exit 0
+    ;;
+  *"emulator key"*)
+    echo '{"ok":false,"error":{"code":"incompatible_runtime","message":"The Orca running these emulators is too old for \`emulator key\`."}}'
+    exit 1
+    ;;
+  *"emulator exec --command type --file"*)
+    echo '{"ok":true,"result":{"ok":true}}'
+    exit 0
+    ;;
+  *"emulator ax"*)
+    echo '{"ok":true,"result":[]}'
+    exit 0
+    ;;
+  *)
+    echo '{"ok":true,"result":{}}'
+    exit 0
+    ;;
+esac
+`,
+    { mode: 0o755 }
+  )
+
+  const prevDisable = process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI
+  const prevCli = process.env.ORCA_CLI_COMMAND
+  delete process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI
+  clearOrcaEmulatorKeySupportCache()
+  const token = 'native-key-test-tok'
+  const server = await startBridgeServer({ bind: '127.0.0.1', port: 0, token })
+  const client = new BridgeClient(server.address, token)
+  const postInput = async (previewUrl: string, body: Record<string, unknown>) =>
+    rawHttp(server.port, {
+      method: 'POST',
+      path: `${new URL(previewUrl).pathname}/input`,
+      headers: { host: `127.0.0.1:${server.port}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body)
+    })
+
+  try {
+    // 1) Modern Orca host (1.4.324+): native `orca emulator key` delivers all 14 keys on iOS directly.
+    process.env.ORCA_CLI_COMMAND = mockNewOrca
+    const iosNew = await client.preparePreview({
+      udid: 'SIM-KEY',
+      workspaceId: '',
+      name: 'iPhone 18 Pro',
+      platform: 'ios',
+      osFamily: 'ios'
+    })
+    assert.equal((await postInput(iosNew.previewUrl, { action: 'key', key: 'Backspace' })).status, 200)
+    assert.equal((await postInput(iosNew.previewUrl, { action: 'key', key: 'Delete' })).status, 200)
+    assert.equal((await postInput(iosNew.previewUrl, { action: 'key', key: 'Escape' })).status, 200)
+    assert.equal((await postInput(iosNew.previewUrl, { action: 'key', key: 'ArrowLeft' })).status, 200)
+    assert.equal((await postInput(iosNew.previewUrl, { action: 'key', key: 'PageUp', count: 2 })).status, 200)
+    assert.equal((await postInput(iosNew.previewUrl, { action: 'key', key: 'PageDown' })).status, 200)
+
+    // Re-attaches automatically once if `emulator_no_active` occurs, then delivers the key.
+    await rm(flagFile, { force: true })
+    const iosReattach = await client.preparePreview({
+      udid: 'SIM-REATTACH',
+      workspaceId: '',
+      name: 'iPhone 18 Pro',
+      platform: 'ios',
+      osFamily: 'ios'
+    })
+    await rm(flagFile, { force: true })
+    assert.equal((await postInput(iosReattach.previewUrl, { action: 'key', key: 'Backspace' })).status, 200)
+
+    // `emulator_input_blocked` (409) is preserved and never misclassified as unsupported.
+    const iosBlocked = await client.preparePreview({
+      udid: 'SIM-BLOCKED',
+      workspaceId: '',
+      name: 'iPhone 18 Pro',
+      platform: 'ios',
+      osFamily: 'ios'
+    })
+    const blockedRes = await postInput(iosBlocked.previewUrl, { action: 'key', key: 'Escape' })
+    assert.equal(blockedRes.status, 409)
+    assert.equal(JSON.parse(blockedRes.body).code, 'emulator_input_blocked')
+
+    const newLines = (await readFile(logNew, 'utf8')).trim().split('\n')
+    assert.ok(newLines.includes('emulator key Backspace --device SIM-KEY --json'))
+    assert.ok(newLines.includes('emulator key Delete --device SIM-KEY --json'))
+    assert.ok(newLines.includes('emulator key Escape --device SIM-KEY --json'))
+    assert.ok(newLines.includes('emulator key ArrowLeft --device SIM-KEY --json'))
+    assert.equal(newLines.filter((l) => l === 'emulator key PageUp --device SIM-KEY --json').length, 2)
+    assert.ok(newLines.includes('emulator key PageDown --device SIM-KEY --json'))
+    assert.equal(newLines.filter((l) => l === 'emulator key Backspace --device SIM-REATTACH --json').length, 2)
+
+    // 2) Older Orca host (< 1.4.324): detects `incompatible_runtime`, caches negative support, and falls back.
+    process.env.ORCA_CLI_COMMAND = mockOldOrca
+    const iosOld = await client.preparePreview({
+      udid: 'SIM-OLD',
+      workspaceId: '',
+      name: 'iPhone 18 Pro',
+      platform: 'ios',
+      osFamily: 'ios'
+    })
+    const oldDel = await postInput(iosOld.previewUrl, { action: 'key', key: 'Delete' })
+    assert.equal(oldDel.status, 422)
+    assert.equal(JSON.parse(oldDel.body).code, 'ios_key_unsupported')
+
+    // Second unsupported key hits the negative host cache without respawning `emulator key`.
+    const oldArrow = await postInput(iosOld.previewUrl, { action: 'key', key: 'ArrowLeft' })
+    assert.equal(oldArrow.status, 422)
+    assert.equal(JSON.parse(oldArrow.body).code, 'ios_key_unsupported')
+
+    // Enter still succeeds via legacy serve-sim type fallback on older hosts.
+    assert.equal((await postInput(iosOld.previewUrl, { action: 'key', key: 'Enter' })).status, 200)
+
+    const oldLines = (await readFile(logOld, 'utf8')).trim().split('\n')
+    assert.equal(oldLines.filter((l) => l.startsWith('emulator key ')).length, 1, 'old host negative cache should prevent repeated emulator key spawns')
+    assert.ok(oldLines.some((l) => l.includes('emulator exec --command type --file')))
+  } finally {
+    clearOrcaEmulatorKeySupportCache()
+    await server.close()
+    if (prevDisable === undefined) delete process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI
+    else process.env.ANGEL_MOBILEBRIDGE_DISABLE_ORCA_CLI = prevDisable
+    if (prevCli === undefined) delete process.env.ORCA_CLI_COMMAND
+    else process.env.ORCA_CLI_COMMAND = prevCli
+    await rm(tempRoot, { recursive: true, force: true })
   }
 })
