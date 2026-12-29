@@ -1,5 +1,13 @@
 // HTTP JSON-RPC client talking to a remote Angel MobileBridge Bridge Server.
-import type { Device, DevicePlatform, Platform, ProjectRef } from '../types'
+import type {
+  Device,
+  DevicePlatform,
+  Platform,
+  ProjectRef,
+  XcodeStorageCleanRequest,
+  XcodeStorageCleanResult,
+  XcodeStorageReport
+} from '../types'
 import {
   RemoteAuthError,
   type RemoteBackend,
@@ -144,5 +152,17 @@ export class BridgeClient implements RemoteBackend {
       ...(res.orientation ? { orientation: res.orientation } : {}),
       ...(res.message ? { message: res.message } : {})
     }
+  }
+
+  scanXcodeStorage(): Promise<XcodeStorageReport> {
+    return this.rpc<XcodeStorageReport>('storage.scan', {}, 60_000)
+  }
+
+  cleanXcodeStorage(request: XcodeStorageCleanRequest): Promise<XcodeStorageCleanResult> {
+    return this.rpc<XcodeStorageCleanResult>(
+      'storage.clean',
+      request as unknown as Record<string, unknown>,
+      180_000
+    )
   }
 }

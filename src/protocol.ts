@@ -1,6 +1,15 @@
 // The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
 import type { SupportedLocale } from './i18n'
-import type { AppleOsFamily, BridgeServerStatus, Device, MobileBridgeState, WorkspaceConfig } from './types'
+import type {
+  AppleOsFamily,
+  BridgeServerStatus,
+  Device,
+  MobileBridgeState,
+  WorkspaceConfig,
+  XcodeStorageCleanRequest,
+  XcodeStorageCleanResult,
+  XcodeStorageReport
+} from './types'
 import type { PreviewFrameChunk, PreviewFrameResponse, PreviewPanelState } from './remote/preview-pump'
 
 export {}
@@ -134,6 +143,23 @@ declare module 'orca' {
     'flutter.signal': {
       input: { signal: 'hotReload' | 'hotRestart'; key?: string; path?: string }
       output: { ok: boolean; message?: string }
+    }
+    /** Scans macOS Xcode & Simulator storage usage on the local Mac or a paired remote Mac. */
+    'storage.scan': {
+      input: { envId?: string; refresh?: boolean }
+      output: {
+        ok: boolean
+        selectedHostId: string
+        hosts: Array<{ id: string; name: string; isRemote: boolean }>
+        report?: XcodeStorageReport
+        upgradeRequired?: boolean
+        error?: string
+      }
+    }
+    /** Executes a strictly allowlisted Xcode storage cleanup action on the selected host. */
+    'storage.clean': {
+      input: { envId?: string; request: XcodeStorageCleanRequest }
+      output: XcodeStorageCleanResult & { upgradeRequired?: boolean }
     }
   }
   interface PluginPanelEvents {

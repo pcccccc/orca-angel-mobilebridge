@@ -170,10 +170,12 @@
     font-size: 13px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
+  .topbar-actions {
+    display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; margin-right: -6px;
+  }
   .topbar-bridge {
-    height: 26px; padding: 0 6px 0 8px; border-radius: 7px; gap: 6px;
+    height: 26px; padding: 0 6px 0 7px; border-radius: 7px; gap: 5px;
     font-size: 11.5px; font-weight: 500; color: var(--ink-2); flex-shrink: 0;
-    margin-right: -6px;
   }
   .topbar-bridge:hover { background: var(--surface-hover); color: var(--ink); }
   .topbar-bridge .bridge-ico { width: 13px; height: 13px; color: var(--ink-3); }
@@ -960,6 +962,177 @@
     opacity: 0.6;
   }
 
+  /* ── Xcode Storage Subview ───────────────────────────────────────────────────────────────── */
+  .storage-host-tabs {
+    display: flex; align-items: center; gap: 2px; flex-wrap: wrap;
+    padding: 2px; border-radius: 10px;
+    background: var(--seg-track);
+    box-shadow: inset 0 0 0 0.5px var(--line);
+  }
+  .storage-host-tab {
+    flex: 1 1 auto; min-width: 0; height: 26px; padding: 0 10px; border-radius: 8px;
+    font-size: 11.5px; font-weight: 500; color: var(--ink-2); gap: 6px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .storage-host-tab:hover { background: var(--surface-hover); color: var(--ink); }
+  .storage-host-tab.active {
+    background: var(--seg-thumb); color: var(--ink); font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22), inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
+  }
+  html.light .storage-host-tab.active {
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.09), inset 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  }
+  .storage-host-dot {
+    width: 5.5px; height: 5.5px; border-radius: 50%; flex-shrink: 0;
+    background: var(--ok); opacity: 0.42; transition: opacity 120ms ease;
+  }
+  .storage-host-dot.remote { background: var(--accent); }
+  .storage-host-tab:hover .storage-host-dot,
+  .storage-host-tab.active .storage-host-dot { opacity: 1; }
+
+  .storage-vol-head {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+    font-size: 12px; font-variant-numeric: tabular-nums;
+  }
+  .storage-vol-host {
+    font-weight: 600; color: var(--ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+  }
+  .storage-vol-free { color: var(--ink-2); white-space: nowrap; flex-shrink: 0; }
+  .storage-vol-free.warn { color: var(--warn); font-weight: 500; }
+  .storage-vol-free.danger { color: var(--danger); font-weight: 600; }
+
+  .storage-bar {
+    display: flex; align-items: stretch; gap: 1.5px;
+    height: 6px; margin-top: 8px; border-radius: 99px; overflow: hidden;
+    background: var(--surface-active);
+    box-shadow: inset 0 0 0 0.5px var(--line);
+  }
+  .storage-bar-other { background: rgba(255, 255, 255, 0.24); transition: width 260ms ease; }
+  html.light .storage-bar-other { background: rgba(0, 0, 0, 0.18); }
+  .storage-bar-xcode { background: var(--accent); transition: width 260ms ease; }
+  .storage-bar-android { background: var(--ok); transition: width 260ms ease; }
+
+  .storage-legend {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px;
+    margin-top: 8px; font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums;
+  }
+  .storage-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+  .storage-swatch { width: 6px; height: 6px; border-radius: 2px; flex-shrink: 0; }
+  .storage-swatch.other { background: rgba(255, 255, 255, 0.34); }
+  html.light .storage-swatch.other { background: rgba(0, 0, 0, 0.28); }
+  .storage-swatch.xcode { background: var(--accent); }
+  .storage-swatch.android { background: var(--ok); }
+  .storage-swatch.free { background: var(--surface-active); box-shadow: inset 0 0 0 0.5px var(--line-strong); }
+
+  .storage-kpi-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  }
+  .storage-kpis { display: flex; align-items: center; gap: 16px; min-width: 0; }
+  .storage-kpi { display: flex; flex-direction: column; gap: 1px; }
+  .storage-kpi-label { font-size: 10.5px; color: var(--ink-3); }
+  .storage-kpi-val {
+    font-size: 14px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+  .storage-kpi-val.safe { color: var(--ok); }
+
+  .storage-cat { display: flex; flex-direction: column; }
+  .storage-cat + .storage-cat { border-top: 0.5px solid var(--divider); }
+  .storage-cat-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 9px 10px; min-width: 0;
+  }
+  .storage-cat-head:hover { background: var(--surface-subtle); }
+  .storage-cat-toggle {
+    flex: 1; min-width: 0; justify-content: flex-start; gap: 7px; padding: 0;
+    background: transparent; text-align: left;
+  }
+  .storage-cat-chev {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 13px; height: 13px; color: var(--ink-3); flex-shrink: 0;
+    transition: transform 150ms ease;
+  }
+  .storage-cat-chev svg { width: 13px; height: 13px; }
+  .storage-cat.open .storage-cat-chev { transform: rotate(90deg); }
+  .storage-cat-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+  .storage-cat-title-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .storage-cat-title {
+    font-size: 12.5px; font-weight: 500; color: var(--ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .storage-cat-sub {
+    font-size: 11px; color: var(--ink-3);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .storage-cat-right { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .storage-size {
+    font-size: 12px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .storage-size.muted { font-weight: 500; color: var(--ink-3); }
+
+  .storage-tag {
+    display: inline-flex; align-items: center; flex-shrink: 0;
+    padding: 0 5px; height: 16px; border-radius: 4px;
+    font-size: 10px; font-weight: 600; letter-spacing: 0.01em;
+    background: var(--surface-hover); color: var(--ink-2);
+    box-shadow: inset 0 0 0 0.5px var(--line);
+  }
+  .storage-tag.safe {
+    background: rgba(48, 209, 88, 0.11); color: var(--ok);
+    box-shadow: inset 0 0 0 0.5px rgba(48, 209, 88, 0.24);
+  }
+  .storage-tag.caution {
+    background: var(--warn-tint); color: var(--warn);
+    box-shadow: inset 0 0 0 0.5px var(--warn-line);
+  }
+  .storage-tag.booted {
+    background: rgba(48, 209, 88, 0.14); color: var(--ok);
+    box-shadow: inset 0 0 0 0.5px rgba(48, 209, 88, 0.28);
+  }
+  .storage-tag.danger {
+    background: var(--danger-tint); color: var(--danger);
+    box-shadow: inset 0 0 0 0.5px var(--danger-line);
+  }
+
+  .storage-items {
+    display: flex; flex-direction: column;
+    background: var(--inset-bg);
+    border-top: 0.5px solid var(--divider);
+    padding: 6px 8px 8px; gap: 2px;
+  }
+  .storage-cat-desc {
+    font-size: 11px; color: var(--ink-3); padding: 2px 4px 6px; line-height: 1.4;
+  }
+  .storage-items-scroll {
+    display: flex; flex-direction: column; gap: 2px;
+    max-height: 240px; overflow-y: auto; padding-right: 2px;
+  }
+  .storage-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 5px 6px; border-radius: 7px; min-width: 0;
+  }
+  .storage-item:hover { background: var(--surface-hover); }
+  .storage-item-left { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+  .storage-item-head { display: flex; align-items: center; gap: 5px; min-width: 0; }
+  .storage-item-name {
+    font-size: 12px; font-weight: 500; color: var(--ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .storage-item-detail {
+    font-size: 10.5px; color: var(--ink-3);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .storage-item-right { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
+  .storage-confirm { display: inline-flex; align-items: center; gap: 3px; }
+  .btn-danger-xs {
+    height: 22px; padding: 0 7px; border-radius: 6px; font-size: 11px; font-weight: 600;
+    background: var(--danger-tint); color: var(--danger);
+    box-shadow: inset 0 0 0 0.5px var(--danger-line);
+  }
+  .btn-danger-xs:hover:not(:disabled) { background: rgba(255, 69, 58, 0.18); }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; animation: none !important; }
     button:active { transform: none !important; }
@@ -974,7 +1147,16 @@ const root = document.getElementById('root');
 
 // ── UI State ──────────────────────────────────────────────────────────────────────────────────
 let state = null;
-let view = 'main'; // 'main' | 'bridge'
+let view = 'main'; // 'main' | 'bridge' | 'storage'
+let storageHostId = null;
+let storageHosts = [];
+let storageReport = null;
+let storageLoading = false;
+let storageError = null;
+let storageFeedback = null;
+let storageExpanded = { derivedData: true };
+let storageConfirmKey = null;
+let storageBusyKey = null;
 let devices = null;
 let devicesError = null;
 let lastDevicesSig = '';
@@ -1112,6 +1294,8 @@ const ICO = {
   power: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 2.25v4.75"/><path d="M5.1 4.2a4.75 4.75 0 1 0 5.8 0"/></svg>',
   search: '<svg class="dev-search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.75"/><path d="m10.5 10.5 3.25 3.25"/></svg>',
   bot: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.75" y="4.5" width="10.5" height="8" rx="2.2"/><path d="M8 2v2.5"/><circle cx="6.25" cy="8.5" r="0.85" fill="currentColor" stroke="none"/><circle cx="9.75" cy="8.5" r="0.85" fill="currentColor" stroke="none"/></svg>',
+  drive: '<svg class="bridge-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M2 9.5h12"/><circle cx="11.25" cy="11.25" r="0.65" fill="currentColor" stroke="none"/></svg>',
+  trash: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.25h10"/><path d="M6 4.25V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.25"/><path d="M4.25 4.25 5 12.75a1.25 1.25 0 0 0 1.25 1.15h3.5A1.25 1.25 0 0 0 11 12.75l.75-8.5"/></svg>',
   bridge: '<svg class="bridge-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M2.25 10.5c1.3-3.2 3.3-4.75 5.75-4.75s4.45 1.55 5.75 4.75"/><path d="M2 10.5h12"/><path d="M5 10.5v2.25M11 10.5v2.25"/></svg>'
 };
 
@@ -1701,11 +1885,17 @@ function renderMainTopBar(s) {
         <span class="topbar-ctx-text">${esc(wsLabel)}</span>
         ${ws ? `<span class="host-badge ${env ? 'remote' : 'local'}" title="${esc(via ? hostBadgeLabel + ' · ' + via : hostBadgeLabel)}">${esc(hostBadgeLabel)}</span>` : ''}
       </div>
-      <button type="button" class="topbar-bridge" data-act="open-bridge-view">
-        ${indicator}
-        <span>${esc(t('bridge.title', null, 'Remote Bridge'))}</span>
-        ${ICO.chevRight}
-      </button>
+      <div class="topbar-actions">
+        <button type="button" class="topbar-bridge" data-act="open-storage-view" title="${esc(t('storage.title', null, 'Xcode Storage'))}">
+          ${ICO.drive}
+          <span>${esc(t('storage.nav', null, 'Storage'))}</span>
+        </button>
+        <button type="button" class="topbar-bridge" data-act="open-bridge-view">
+          ${indicator}
+          <span>${esc(t('bridge.title', null, 'Remote Bridge'))}</span>
+          ${ICO.chevRight}
+        </button>
+      </div>
     </div>
   `;
 }
@@ -1849,6 +2039,378 @@ function renderDiscoveryBar(s) {
         </div>
       </div>
       ${single ? renderSetupFeedback(single.id) : ''}
+    </div>
+  `;
+}
+
+// ── Dedicated Xcode Storage Subview (Local + Paired Remote Macs) ──────────────────────────────
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let idx = 0;
+  let val = n;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx++;
+  }
+  const fixed = val >= 100 || idx <= 1 ? val.toFixed(0) : val >= 10 ? val.toFixed(1) : val.toFixed(2);
+  return fixed.replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1') + ' ' + units[idx];
+}
+
+function formatShortDate(ms) {
+  if (!ms) return '';
+  try {
+    const d = new Date(ms);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  } catch { return ''; }
+}
+
+async function loadXcodeStorage(envId, refresh) {
+  const targetHost = envId !== undefined ? envId : (storageHostId || (state && state.workspace && state.workspace.environment && state.workspace.environment.id) || 'local');
+  storageHostId = targetHost;
+  storageLoading = true;
+  storageError = null;
+  storageConfirmKey = null;
+  render();
+  try {
+    const res = await window.orca.plugin.request(
+      'storage.scan',
+      { envId: targetHost, refresh: Boolean(refresh) },
+      { timeoutMs: 65000 }
+    );
+    if (storageHostId !== targetHost) return;
+    if (res && Array.isArray(res.hosts)) storageHosts = res.hosts;
+    if (res && res.selectedHostId) storageHostId = res.selectedHostId;
+    if (res && res.ok && res.report) {
+      storageReport = res.report;
+      storageError = null;
+    } else {
+      storageReport = null;
+      const hostObj = storageHosts.find((h) => h.id === storageHostId);
+      const hostName = (hostObj && hostObj.name) || storageHostId || 'remote Mac';
+      storageError = res && res.upgradeRequired
+        ? t('storage.upgradeRequired', { host: hostName }, 'Update Angel MobileBridge on ' + hostName + ' to inspect and clean its Xcode storage.')
+        : (res && res.error) || 'Could not scan Xcode storage';
+    }
+  } catch (e) {
+    if (storageHostId !== targetHost) return;
+    storageReport = null;
+    storageError = (e && e.message) || String(e);
+  } finally {
+    if (storageHostId === targetHost) {
+      storageLoading = false;
+      render();
+    }
+  }
+}
+
+async function runXcodeStorageClean(confirmKey, request) {
+  if (storageBusyKey || storageLoading) return;
+  const hostId = storageHostId || 'local';
+  storageBusyKey = confirmKey;
+  storageConfirmKey = null;
+  storageFeedback = null;
+  storageError = null;
+  render();
+  try {
+    const res = await window.orca.plugin.request(
+      'storage.clean',
+      { envId: hostId, request },
+      { timeoutMs: 185000 }
+    );
+    if (res && res.ok) {
+      const msg = res.freedBytes > 0
+        ? t('storage.freedToast', { size: formatBytes(res.freedBytes) }, 'Freed ' + formatBytes(res.freedBytes))
+        : t('storage.nothingToClean', null, 'Already clean');
+      storageFeedback = { tone: 'ok', text: msg };
+      storageBusyKey = null;
+      await loadXcodeStorage(hostId, false);
+      if (
+        request.categoryId === 'simulators' ||
+        request.categoryId === 'unavailableSimulators' ||
+        request.categoryId === 'androidEmulators' ||
+        request.categoryId === 'safeAll'
+      ) {
+        lastDevicesSig = '';
+      }
+      return;
+    }
+    const hostObj = storageHosts.find((h) => h.id === hostId);
+    const hostName = (hostObj && hostObj.name) || hostId || 'remote Mac';
+    storageFeedback = {
+      tone: 'err',
+      text: res && res.upgradeRequired
+        ? t('storage.upgradeRequired', { host: hostName }, 'Update Angel MobileBridge on ' + hostName + ' to inspect and clean its Xcode storage.')
+        : (res && res.error) || 'Cleanup failed'
+    };
+  } catch (e) {
+    storageFeedback = { tone: 'err', text: (e && e.message) || String(e) };
+  } finally {
+    storageBusyKey = null;
+    render();
+  }
+}
+
+function storageCategoryMeta(catId) {
+  const titles = {
+    derivedData: t('storage.cat.derivedData', null, 'DerivedData'),
+    deviceSupport: t('storage.cat.deviceSupport', null, 'Device Support'),
+    caches: t('storage.cat.caches', null, 'Xcode & Package Caches'),
+    simulators: t('storage.cat.simulators', null, 'iOS / tvOS Simulators'),
+    runtimes: t('storage.cat.runtimes', null, 'Simulator Runtimes'),
+    archives: t('storage.cat.archives', null, 'Archives'),
+    androidCaches: t('storage.cat.androidCaches', null, 'Gradle & Android Caches'),
+    androidEmulators: t('storage.cat.androidEmulators', null, 'Android Emulators (AVD)'),
+    androidImages: t('storage.cat.androidImages', null, 'Android System Images')
+  };
+  const descs = {
+    derivedData: t('storage.cat.derivedDataDesc', null, 'Build intermediates & module caches — Xcode rebuilds automatically'),
+    deviceSupport: t('storage.cat.deviceSupportDesc', null, 'Symbol caches for physical iOS, watchOS & tvOS devices'),
+    caches: t('storage.cat.cachesDesc', null, 'Xcode, CoreSimulator, SwiftPM & CocoaPods caches'),
+    simulators: t('storage.cat.simulatorsDesc', null, 'Per-simulator apps & data (booted simulators are protected)'),
+    runtimes: t('storage.cat.runtimesDesc', null, 'Installed iOS, tvOS & watchOS simulator OS images'),
+    archives: t('storage.cat.archivesDesc', null, 'Release builds & dSYM archives (.xcarchive — excluded from quick clean)'),
+    androidCaches: t('storage.cat.androidCachesDesc', null, 'Gradle caches, wrapper dists & Android build/SDK caches'),
+    androidEmulators: t('storage.cat.androidEmulatorsDesc', null, 'AVD userdata & snapshots (~/.android/avd — running AVDs are protected)'),
+    androidImages: t('storage.cat.androidImagesDesc', null, 'Installed Android emulator OS images (re-download via Android Studio if deleted)')
+  };
+  return { title: titles[catId] || catId, desc: descs[catId] || '' };
+}
+
+function renderStorageBadge(badge) {
+  if (!badge) return '';
+  if (badge === 'booted') return `<span class="storage-tag booted">${esc(t('storage.bootedTag', null, 'Running'))}</span>`;
+  if (badge === 'unavailable') return `<span class="storage-tag danger">${esc(t('storage.unavailableTag', null, 'Unavailable'))}</span>`;
+  const map = { ios: 'iOS', tvos: 'tvOS', watchos: 'watchOS', visionos: 'visionOS', android: 'Android' };
+  return map[badge] ? `<span class="storage-tag">${map[badge]}</span>` : '';
+}
+
+function isAndroidStorageCategory(catId) {
+  return catId === 'androidCaches' || catId === 'androidEmulators' || catId === 'androidImages';
+}
+
+function renderStorageCategoryRows(cats, busyNow) {
+  return cats.map((cat) => {
+    const meta = storageCategoryMeta(cat.id);
+    const open = Boolean(storageExpanded[cat.id]);
+    const catConfirmId = cat.id === 'simulators' ? 'unavailableSimulators' : cat.id;
+    const catConfirmKey = 'cat:' + catConfirmId;
+    const isConfirmingCat = storageConfirmKey === catConfirmKey;
+    const isBusyCat = storageBusyKey === catConfirmKey;
+    const showBulkSafe = (cat.id === 'derivedData' || cat.id === 'deviceSupport' || cat.id === 'caches' || cat.id === 'androidCaches') && cat.bytes > 0;
+    const showPruneUnavail = cat.id === 'simulators' && (cat.unavailableCount || 0) > 0;
+    const tagHtml = cat.safe
+      ? `<span class="storage-tag safe">${esc(t('storage.safeTag', null, 'Safe'))}</span>`
+      : (cat.id === 'runtimes' || cat.id === 'archives' || cat.id === 'androidImages')
+        ? `<span class="storage-tag caution">${esc(t('storage.cautionTag', null, 'Keep if needed'))}</span>`
+        : '';
+
+    return `
+      <div class="storage-cat${open ? ' open' : ''}">
+        <div class="storage-cat-head">
+          <button type="button" class="storage-cat-toggle" data-act="storage-toggle-cat" data-cat="${esc(cat.id)}" aria-expanded="${open ? 'true' : 'false'}">
+            <span class="storage-cat-chev">${ICO.chevRight}</span>
+            <span class="storage-cat-meta">
+              <span class="storage-cat-title-row">
+                <span class="storage-cat-title">${esc(meta.title)}</span>
+                ${tagHtml}
+              </span>
+              <span class="storage-cat-sub">${esc(t('storage.itemCount', { count: cat.count }, cat.count + ' items'))}</span>
+            </span>
+          </button>
+          <div class="storage-cat-right">
+            <span class="storage-size${cat.bytes <= 0 ? ' muted' : ''}">${esc(formatBytes(cat.bytes))}</span>
+            ${showBulkSafe || showPruneUnavail ? (isConfirmingCat ? `
+              <div class="storage-confirm">
+                <button type="button" class="btn-danger-xs" data-act="storage-confirm-cat" data-cat="${esc(catConfirmId)}" ${busyNow ? 'disabled' : ''}>${esc(isBusyCat ? t('storage.cleaning', null, 'Cleaning…') : t('storage.confirm', null, 'Confirm'))}</button>
+                <button type="button" class="icon-btn ghost" style="width:22px;height:22px" data-act="storage-cancel-confirm" title="${esc(t('storage.cancel', null, 'Cancel'))}">${ICO.close}</button>
+              </div>
+            ` : `
+              <button type="button" class="btn-xs btn-secondary" style="height:22px;padding:0 7px;font-size:11px" data-act="storage-ask-cat" data-cat="${esc(catConfirmId)}" ${busyNow ? 'disabled' : ''}>${esc(showPruneUnavail ? t('storage.cleanUnavailable', { count: cat.unavailableCount }, 'Prune unavailable (' + cat.unavailableCount + ')') : t('storage.clearAll', null, 'Clear'))}</button>
+            `) : ''}
+          </div>
+        </div>
+        ${open ? `
+          <div class="storage-items">
+            <div class="storage-cat-desc">${esc(meta.desc)}</div>
+            ${cat.items && cat.items.length > 0 ? `
+              <div class="storage-items-scroll" data-storage-scroll="${esc(cat.id)}">
+                ${cat.items.map((item) => {
+                  const delKey = 'item:' + cat.id + ':delete:' + item.id;
+                  const eraseKey = 'item:' + cat.id + ':erase:' + item.id;
+                  const confirmingDel = storageConfirmKey === delKey;
+                  const confirmingErase = storageConfirmKey === eraseKey;
+                  const busyItem = storageBusyKey === delKey || storageBusyKey === eraseKey;
+                  const dateStr = formatShortDate(item.lastModifiedAt);
+                  const detailLine = [item.detail, dateStr].filter(Boolean).join(' · ');
+                  return `
+                    <div class="storage-item">
+                      <div class="storage-item-left" title="${esc(item.name + (item.detail ? ' · ' + item.detail : ''))}">
+                        <div class="storage-item-head">
+                          <span class="storage-item-name">${esc(item.name)}</span>
+                          ${renderStorageBadge(item.badge)}
+                        </div>
+                        ${detailLine ? `<span class="storage-item-detail">${esc(detailLine)}</span>` : ''}
+                      </div>
+                      <div class="storage-item-right">
+                        <span class="storage-size${item.bytes <= 0 ? ' muted' : ''}" style="font-size:11.5px">${esc(formatBytes(item.bytes))}</span>
+                        ${confirmingDel || confirmingErase ? `
+                          <div class="storage-confirm">
+                            <button type="button" class="btn-danger-xs" data-act="storage-confirm-item" data-cat="${esc(cat.id)}" data-item="${esc(item.id)}" data-sub="${confirmingErase ? 'erase' : 'delete'}" ${busyNow ? 'disabled' : ''}>${esc(busyItem ? '…' : t('storage.confirm', null, 'Confirm'))}</button>
+                            <button type="button" class="icon-btn ghost" style="width:22px;height:22px" data-act="storage-cancel-confirm" title="${esc(t('storage.cancel', null, 'Cancel'))}">${ICO.close}</button>
+                          </div>
+                        ` : `
+                          ${item.erasable ? `<button type="button" class="btn-xs btn-secondary" style="height:22px;padding:0 6px;font-size:10.5px" data-act="storage-ask-item" data-cat="${esc(cat.id)}" data-item="${esc(item.id)}" data-sub="erase" ${busyNow ? 'disabled' : ''}>${esc(t('storage.erase', null, 'Erase'))}</button>` : ''}
+                          ${item.deletable ? `<button type="button" class="icon-btn ghost danger" style="width:22px;height:22px" data-act="storage-ask-item" data-cat="${esc(cat.id)}" data-item="${esc(item.id)}" data-sub="delete" title="${esc(t('storage.delete', null, 'Delete'))}" ${busyNow ? 'disabled' : ''}>${ICO.trash}</button>` : ''}
+                        `}
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            ` : `<div class="hint-text" style="padding:4px 4px 2px">${esc(t('storage.emptyCategory', null, 'Nothing taking space here.'))}</div>`}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }).join('');
+}
+
+function renderStorageSubview(s) {
+  const hosts = storageHosts.length
+    ? storageHosts
+    : [{ id: 'local', name: t('storage.hostLocal', null, 'Local'), isRemote: false }];
+  const activeHostId = storageHostId || 'local';
+  const rep = storageReport;
+  const busyNow = Boolean(storageBusyKey || storageLoading);
+
+  const vol = rep && rep.volume;
+  const totalDisk = vol ? vol.totalBytes : 0;
+  const freeDisk = vol ? vol.freeBytes : 0;
+  const allCats = (rep && rep.categories) || [];
+  const appleCats = allCats.filter((c) => !isAndroidStorageCategory(c.id));
+  const androidCats = allCats.filter((c) => isAndroidStorageCategory(c.id));
+  const appleBytes = appleCats.reduce((sum, c) => sum + (c.bytes || 0), 0);
+  const androidBytes = androidCats.reduce((sum, c) => sum + (c.bytes || 0), 0);
+  const devBytes = rep ? rep.totalXcodeBytes : 0;
+  const otherUsed = vol ? Math.max(0, vol.usedBytes - devBytes) : 0;
+  const applePct = totalDisk > 0 ? Math.min(100, (appleBytes / totalDisk) * 100) : 0;
+  const androidPct = totalDisk > 0 ? Math.min(100 - applePct, (androidBytes / totalDisk) * 100) : 0;
+  const otherPct = totalDisk > 0 ? Math.min(100 - applePct - androidPct, (otherUsed / totalDisk) * 100) : 0;
+  const freeCls = freeDisk > 0 && freeDisk < 10 * 1024 ** 3 ? ' danger' : freeDisk > 0 && freeDisk < 25 * 1024 ** 3 ? ' warn' : '';
+  const safeAllConfirm = storageConfirmKey === 'cat:safeAll';
+
+  return `
+    <div class="stack view-anim">
+      <div class="topbar">
+        <div style="display:inline-flex;align-items:center;gap:6px;min-width:0">
+          <button type="button" class="topbar-back" data-act="close-storage-view">
+            ${ICO.chevLeft}
+            <span>${esc(t('nav.back', null, 'Back'))}</span>
+          </button>
+          <span class="topbar-title">${esc(t('storage.title', null, 'Dev Storage'))}</span>
+        </div>
+        <button type="button" class="icon-btn ghost${storageLoading ? ' is-spinning' : ''}" data-act="refresh-storage" title="${esc(t('storage.refreshTip', null, 'Rescan Xcode & Android storage'))}" ${busyNow ? 'disabled' : ''}>${ICO.refresh}</button>
+      </div>
+
+      ${hosts.length > 1 ? `
+        <div class="storage-host-tabs" role="tablist">
+          ${hosts.map((h) => {
+            const active = h.id === activeHostId;
+            const label = h.isRemote ? h.name : t('storage.hostLocal', null, 'Local');
+            return `<button type="button" role="tab" aria-selected="${active ? 'true' : 'false'}" class="storage-host-tab${active ? ' active' : ''}" data-act="storage-pick-host" data-host-id="${esc(h.id)}" ${busyNow && !active ? 'disabled' : ''}><span class="storage-host-dot${h.isRemote ? ' remote' : ''}"></span><span>${esc(label)}</span></button>`;
+          }).join('')}
+        </div>
+      ` : ''}
+
+      ${storageFeedback ? `
+        <div class="ai-status${storageFeedback.tone === 'err' ? ' err' : ''}" style="padding:0 2px">
+          ${storageFeedback.tone === 'err' ? '' : ICO.check}
+          <span>${esc(storageFeedback.text)}</span>
+        </div>
+      ` : ''}
+
+      ${storageLoading && !rep ? `
+        <div class="card" style="padding:24px 16px;text-align:center">
+          <div class="hint-text">${esc(t('storage.scanning', null, 'Scanning Xcode & Android storage…'))}</div>
+        </div>
+      ` : storageError ? `
+        <div class="notice warn">
+          <div class="notice-title">${esc(t('storage.title', null, 'Dev Storage'))}</div>
+          <div style="color:var(--ink-2)">${esc(storageError)}</div>
+          <div class="actions-row">
+            <button type="button" class="btn btn-secondary" data-act="refresh-storage" ${busyNow ? 'disabled' : ''}>${ICO.refresh}<span>${esc(t('remote.retry', null, 'Retry'))}</span></button>
+          </div>
+        </div>
+      ` : rep && !rep.supported ? `
+        <div class="card" style="padding:20px 14px;text-align:center">
+          <div class="hint-text">${esc(rep.reason || t('storage.unsupported', null, 'Storage management is only available on macOS and Linux hosts.'))}</div>
+        </div>
+      ` : rep ? `
+        <div class="card">
+          ${vol ? `
+            <div class="storage-vol-head">
+              <span class="storage-vol-host">${esc(rep.hostName)}</span>
+              <span class="storage-vol-free${freeCls}">${esc(t('storage.volumeFree', { free: formatBytes(freeDisk), total: formatBytes(totalDisk) }, formatBytes(freeDisk) + ' free of ' + formatBytes(totalDisk)))}</span>
+            </div>
+            <div class="storage-bar" aria-hidden="true">
+              <div class="storage-bar-other" style="width:${otherPct.toFixed(2)}%"></div>
+              ${appleBytes > 0 ? `<div class="storage-bar-xcode" style="width:${Math.max(1.2, applePct).toFixed(2)}%"></div>` : ''}
+              ${androidBytes > 0 ? `<div class="storage-bar-android" style="width:${Math.max(1.2, androidPct).toFixed(2)}%"></div>` : ''}
+            </div>
+            <div class="storage-legend">
+              ${appleCats.length > 0 ? `<span class="storage-legend-item"><span class="storage-swatch xcode"></span><span>${esc(t('storage.sectionXcode', null, 'Xcode & iOS'))} ${esc(formatBytes(appleBytes))}</span></span>` : ''}
+              ${androidCats.length > 0 ? `<span class="storage-legend-item"><span class="storage-swatch android"></span><span>${esc(t('storage.sectionAndroid', null, 'Android'))} ${esc(formatBytes(androidBytes))}</span></span>` : ''}
+              <span class="storage-legend-item"><span class="storage-swatch other"></span><span>${esc(t('storage.otherUsed', null, 'Other'))} ${esc(formatBytes(otherUsed))}</span></span>
+              <span class="storage-legend-item"><span class="storage-swatch free"></span><span>${esc(t('storage.free', null, 'Free'))} ${esc(formatBytes(freeDisk))}</span></span>
+            </div>
+            <div class="hairline"></div>
+          ` : ''}
+          <div class="storage-kpi-row">
+            <div class="storage-kpis">
+              <div class="storage-kpi">
+                <span class="storage-kpi-label">${esc(t('storage.xcodeUsed', null, 'Mobile Dev'))}</span>
+                <span class="storage-kpi-val">${esc(formatBytes(devBytes))}</span>
+              </div>
+              <div class="storage-kpi">
+                <span class="storage-kpi-label">${esc(t('storage.safeReclaimable', null, 'Safe to Clean'))}</span>
+                <span class="storage-kpi-val${rep.safeReclaimableBytes > 0 ? ' safe' : ''}">${esc(formatBytes(rep.safeReclaimableBytes))}</span>
+              </div>
+            </div>
+            ${safeAllConfirm ? `
+              <div class="storage-confirm">
+                <button type="button" class="btn-xs btn-primary" data-act="storage-confirm-cat" data-cat="safeAll" ${busyNow ? 'disabled' : ''}>${esc(storageBusyKey === 'cat:safeAll' ? t('storage.cleaning', null, 'Cleaning…') : t('storage.confirm', null, 'Confirm'))}</button>
+                <button type="button" class="btn-xs btn-secondary" data-act="storage-cancel-confirm" ${busyNow ? 'disabled' : ''}>${esc(t('storage.cancel', null, 'Cancel'))}</button>
+              </div>
+            ` : `
+              <button type="button" class="btn btn-primary" style="height:30px;padding:0 11px;font-size:12px" data-act="storage-ask-cat" data-cat="safeAll" ${busyNow || rep.safeReclaimableBytes <= 0 ? 'disabled' : ''}>
+                ${ICO.trash}
+                <span>${esc(storageBusyKey === 'cat:safeAll' ? t('storage.cleaning', null, 'Cleaning…') : t('storage.cleanSafeAll', null, 'Clean Safe Caches'))}</span>
+              </button>
+            `}
+          </div>
+        </div>
+
+        ${appleCats.length > 0 ? `
+          <section class="section">
+            <div class="eyebrow-row">
+              <span class="eyebrow">${esc(t('storage.sectionXcode', null, 'Xcode & iOS'))} <span class="eyebrow-count">${esc(formatBytes(appleBytes))}</span></span>
+            </div>
+            <div class="list-frame">${renderStorageCategoryRows(appleCats, busyNow)}</div>
+          </section>
+        ` : ''}
+
+        ${androidCats.length > 0 ? `
+          <section class="section">
+            <div class="eyebrow-row">
+              <span class="eyebrow">${esc(t('storage.sectionAndroid', null, 'Android'))} <span class="eyebrow-count">${esc(formatBytes(androidBytes))}</span></span>
+            </div>
+            <div class="list-frame">${renderStorageCategoryRows(androidCats, busyNow)}</div>
+          </section>
+        ` : ''}
+      ` : ''}
     </div>
   `;
 }
@@ -2639,6 +3201,8 @@ function render() {
 
   if (view === 'bridge') {
     chunks.push(renderBridgeSubview(s));
+  } else if (view === 'storage') {
+    chunks.push(renderStorageSubview(s));
   } else {
     chunks.push(renderMainTopBar(s));
     const discovery = renderDiscoveryBar(s);
@@ -2691,6 +3255,10 @@ function render() {
   const devListScrollTop = devListEl ? devListEl.scrollTop : 0;
   const targetListEl = root.querySelector('.target-menu-list');
   const targetListScrollTop = targetListEl ? targetListEl.scrollTop : 0;
+  const storageScrollState = new Map();
+  for (const el of root.querySelectorAll('[data-storage-scroll]')) {
+    storageScrollState.set(el.getAttribute('data-storage-scroll'), el.scrollTop);
+  }
   const activeSearchEl = document.activeElement && document.activeElement.matches && document.activeElement.matches('[data-dev-search]') ? document.activeElement : null;
   const searchSel = activeSearchEl ? [activeSearchEl.selectionStart, activeSearchEl.selectionEnd] : null;
   root.innerHTML = chunks.join('');
@@ -2704,6 +3272,10 @@ function render() {
   if (nextDevList && devListScrollTop > 0) nextDevList.scrollTop = devListScrollTop;
   const nextTargetList = root.querySelector('.target-menu-list');
   if (nextTargetList && targetListScrollTop > 0) nextTargetList.scrollTop = targetListScrollTop;
+  for (const el of root.querySelectorAll('[data-storage-scroll]')) {
+    const prevTop = storageScrollState.get(el.getAttribute('data-storage-scroll'));
+    if (prevTop > 0) el.scrollTop = prevTop;
+  }
   if (searchSel) {
     const nextSearch = root.querySelector('[data-dev-search]');
     if (nextSearch) {
@@ -2752,6 +3324,96 @@ root.addEventListener('click', (ev) => {
         if (res && !res.opened && res.error) errorMsg = res.error;
       });
     }
+    return;
+  }
+
+  if (act === 'open-storage-view') {
+    view = 'storage';
+    pickerOpen = false;
+    targetPickerOpen = false;
+    configMenuOpen = false;
+    botPickerOpen = false;
+    storageFeedback = null;
+    storageConfirmKey = null;
+    const defaultHost = (state.workspace && state.workspace.environment && state.workspace.environment.id) || 'local';
+    if (!storageReport || storageHostId !== defaultHost) {
+      void loadXcodeStorage(defaultHost, true);
+    } else {
+      render();
+    }
+    return;
+  }
+  if (act === 'close-storage-view') {
+    view = 'main';
+    storageConfirmKey = null;
+    render();
+    return;
+  }
+  if (act === 'refresh-storage') {
+    storageFeedback = null;
+    void loadXcodeStorage(storageHostId || 'local', true);
+    return;
+  }
+  if (act === 'storage-pick-host') {
+    const nextHost = btn.getAttribute('data-host-id') || 'local';
+    if (nextHost !== storageHostId) {
+      storageReport = null;
+      storageFeedback = null;
+      void loadXcodeStorage(nextHost, false);
+    }
+    return;
+  }
+  if (act === 'storage-toggle-cat') {
+    const cat = btn.getAttribute('data-cat');
+    if (cat) {
+      storageExpanded[cat] = !storageExpanded[cat];
+      storageConfirmKey = null;
+      render();
+    }
+    return;
+  }
+  if (act === 'storage-ask-cat') {
+    const cat = btn.getAttribute('data-cat');
+    if (cat) {
+      storageConfirmKey = 'cat:' + cat;
+      render();
+    }
+    return;
+  }
+  if (act === 'storage-confirm-cat') {
+    const cat = btn.getAttribute('data-cat');
+    if (cat) {
+      void runXcodeStorageClean('cat:' + cat, { action: 'cleanCategory', categoryId: cat });
+    }
+    return;
+  }
+  if (act === 'storage-ask-item') {
+    const cat = btn.getAttribute('data-cat');
+    const item = btn.getAttribute('data-item');
+    const sub = btn.getAttribute('data-sub') || 'delete';
+    if (cat && item) {
+      storageConfirmKey = 'item:' + cat + ':' + sub + ':' + item;
+      render();
+    }
+    return;
+  }
+  if (act === 'storage-confirm-item') {
+    const cat = btn.getAttribute('data-cat');
+    const item = btn.getAttribute('data-item');
+    const sub = btn.getAttribute('data-sub') || 'delete';
+    if (cat && item) {
+      void runXcodeStorageClean('item:' + cat + ':' + sub + ':' + item, {
+        action: 'deleteItem',
+        categoryId: cat,
+        itemId: item,
+        subAction: sub
+      });
+    }
+    return;
+  }
+  if (act === 'storage-cancel-confirm') {
+    storageConfirmKey = null;
+    render();
     return;
   }
 
@@ -3169,6 +3831,14 @@ document.addEventListener('keydown', (ev) => {
     } else if (view === 'bridge') {
       view = 'main';
       render();
+    } else if (view === 'storage') {
+      if (storageConfirmKey) {
+        storageConfirmKey = null;
+        render();
+      } else {
+        view = 'main';
+        render();
+      }
     }
   }
 });

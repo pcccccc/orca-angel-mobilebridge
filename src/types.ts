@@ -253,3 +253,96 @@ export function supportsEmulatorPreview(destination: Destination | undefined): b
 export function worktreeSimulatorName(workspaceName: string, osFamily: AppleOsFamily = 'ios'): string {
   return osFamily === 'tvos' ? `${workspaceName} Apple TV` : `${workspaceName} iPhone`
 }
+
+// ── Xcode Storage Management ──────────────────────────────────────────────────────────────────
+
+export type XcodeStorageCategoryId =
+  | 'derivedData'
+  | 'deviceSupport'
+  | 'caches'
+  | 'simulators'
+  | 'runtimes'
+  | 'archives'
+  | 'androidCaches'
+  | 'androidEmulators'
+  | 'androidImages'
+
+export type XcodeStorageItem = {
+  /** Category-scoped stable identifier (never a raw arbitrary filesystem path). */
+  id: string
+  /** Human-friendly display name. */
+  name: string
+  /** Secondary metadata (e.g. OS version, build number, archive date, or folder name). */
+  detail?: string
+  /** Exact or du-reported size in bytes. */
+  bytes: number
+  /** Last modified or last used epoch ms when known. */
+  lastModifiedAt?: number
+  /** True when this item can be deleted directly. */
+  deletable: boolean
+  /** True when this item supports resetting data in place (simulators). */
+  erasable?: boolean
+  /** True when currently active/booted and protected from destructive cleanup. */
+  active?: boolean
+  /** True for unavailable simulators from removed Xcode runtimes. */
+  unavailable?: boolean
+  /** Optional semantic tag (`ios`, `tvos`, `watchos`, `visionos`, `booted`, `unavailable`). */
+  badge?: string
+}
+
+export type XcodeStorageCategory = {
+  id: XcodeStorageCategoryId
+  /** True when clearing this entire category is safe (Xcode/package caches recreate automatically). */
+  safe: boolean
+  /** Total disk bytes used by this category. */
+  bytes: number
+  /** Bytes inside this category eligible for one-click safe cleanup. */
+  safeBytes: number
+  /** Number of items in this category. */
+  count: number
+  /** Unavailable simulator count (populated on the `simulators` category). */
+  unavailableCount?: number
+  /** Items sorted largest-first. */
+  items: XcodeStorageItem[]
+}
+
+export type XcodeStorageReport = {
+  supported: boolean
+  reason?: string
+  scannedAt: number
+  hostName: string
+  volume?: {
+    totalBytes: number
+    freeBytes: number
+    usedBytes: number
+  }
+  totalXcodeBytes: number
+  safeReclaimableBytes: number
+  categories: XcodeStorageCategory[]
+}
+
+export type XcodeStorageCleanRequest =
+  | {
+      action: 'cleanCategory'
+      categoryId:
+        | 'derivedData'
+        | 'deviceSupport'
+        | 'caches'
+        | 'unavailableSimulators'
+        | 'androidCaches'
+        | 'safeAll'
+    }
+  | {
+      action: 'deleteItem'
+      categoryId: XcodeStorageCategoryId
+      itemId: string
+      subAction?: 'delete' | 'erase'
+    }
+
+export type XcodeStorageCleanResult = {
+  ok: boolean
+  freedBytes: number
+  removedCount: number
+  message?: string
+  error?: string
+}

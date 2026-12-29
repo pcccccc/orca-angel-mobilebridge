@@ -31,6 +31,12 @@ import { sdkDir } from '../platforms/android'
 import { createSimulator } from '../platforms/ios'
 import { extractBuildErrors, formatLiveLog, logTail } from '../platforms/ios-parse'
 import { followCommand, isAlive, readFileTail, stopProcessGroup, workDir } from '../platforms/runner'
+import {
+  cleanXcodeStorage,
+  parseStorageCleanRequest,
+  scanXcodeStorage,
+  type XcodeStorageOptions
+} from '../platforms/xcode-storage'
 import { isActive, type AppleOsFamily, type Device, type DevicePlatform, type Platform, type RunPhase } from '../types'
 import { AdaptiveStreamController, JpegScaler, readJpegSize, type PreviewQuality } from './jpeg-scaler'
 import { H264AnnexBParser, encodeH264Packet } from './h264'
@@ -48,6 +54,8 @@ export type BridgeServerConfig = {
   port: number
   token: string
   log?: (message: string) => void
+  /** Optional override used only by unit tests to isolate Xcode storage scans/cleanups. */
+  xcodeStorageOptions?: XcodeStorageOptions
 }
 
 export type BridgeServerHandle = {
@@ -1384,6 +1392,21 @@ export async function startBridgeServer(config: BridgeServerConfig): Promise<Bri
           ...(orientation ? { orientation } : {}),
           ...(attached.message && !isAttached ? { message: attached.message } : {})
         }
+      }
+      case 'storage.scan': {
+        return scanXcodeStorage(config.xcodeStorageOptions)
+      }
+      case 'storage.clean': {
+        const parsed = parseStorageCleanRequest(params)
+        if (!parsed) {
+          throw Object.assign(new Error('Invalid storage cleanup request'), { status: 400 })
+        }
+        if (parsed.action === 'deleteItem' && parsed.categoryId === 'simulators') {
+          evictPreviewUdid(parsed.itemId)
+        } else if (parsed.action === 'deleteItem' && parsed.categoryId === 'androidEmulators') {
+          evictPreviewUdid(parsed.itemId.replace(/\.avd$/i, ''))
+        }
+        return cleanXcodeStorage(parsed, config.xcodeStorageOptions)
       }
       default:
         throw Object.assign(new Error(`Unknown bridge method: ${method}`), { status: 404 })

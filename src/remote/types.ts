@@ -1,6 +1,19 @@
 // Shared contract for executing Angel MobileBridge actions against a remote Orca host,
 // whether through a dual-plugin HTTP Bridge Server or the SSH ControlMaster fallback.
-import type { AppleOsFamily, Destination, Device, DevicePlatform, Platform, ProjectRef, RemoteEnvironment, RemoteTransportKind, WorkspaceConfig } from '../types'
+import type {
+  AppleOsFamily,
+  Destination,
+  Device,
+  DevicePlatform,
+  Platform,
+  ProjectRef,
+  RemoteEnvironment,
+  RemoteTransportKind,
+  WorkspaceConfig,
+  XcodeStorageCleanRequest,
+  XcodeStorageCleanResult,
+  XcodeStorageReport
+} from '../types'
 
 export type RemotePreviewRequest = {
   udid: string
@@ -72,6 +85,8 @@ export interface RemoteBackend {
   stopRun(pid: number): Promise<void>
   readFile(path: string, maxBytes?: number): Promise<string>
   preparePreview?(request: RemotePreviewRequest): Promise<RemotePreviewResult>
+  scanXcodeStorage?(): Promise<XcodeStorageReport>
+  cleanXcodeStorage?(request: XcodeStorageCleanRequest): Promise<XcodeStorageCleanResult>
   close?(): Promise<void>
 }
 

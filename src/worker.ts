@@ -50,6 +50,7 @@ import {
 import { createSimulator } from './platforms/ios'
 import { extractBuildErrors, formatLiveLog, inferAppleOsFamily, logTail } from './platforms/ios-parse'
 import { followCommand, isAlive, readFileTail, stopProcessGroup, workDir } from './platforms/runner'
+import { cleanXcodeStorage, parseStorageCleanRequest, scanXcodeStorage } from './platforms/xcode-storage'
 import { progressOf } from './progress'
 import './protocol'
 import { BridgeClient } from './remote/bridge-client'
@@ -2570,6 +2571,135 @@ export default function activate(orca: OrcaWorkerApi): void {
       return { ok: false, message: 'Unsupported signal' }
     }
     return triggerFlutterSignal(signal, key ?? targetPath)
+  })
+
+  async function resolveStorageHost(envId?: string, refreshHosts = false): Promise<{
+    selectedHostId: string
+    env: RemoteEnvironment | null
+    hosts: Array<{ id: string; name: string; isRemote: boolean }>
+  }> {
+    const currentFocused = focused ?? (await ensureFocused().catch(() => null))
+    const paired = await pairedHostsInfo(refreshHosts).catch(() => [] as PairedHostInfo[])
+    const requestedId = envId || currentFocused?.environment?.id || 'local'
+    const hostMap = new Map<string, { id: string; name: string; isRemote: boolean }>()
+    hostMap.set('local', { id: 'local', name: 'Local Mac', isRemote: false })
+    for (const h of paired) {
+      if (h.configured || h.id === requestedId || h.id === currentFocused?.environment?.id) {
+        hostMap.set(h.id, { id: h.id, name: h.name, isRemote: true })
+      }
+    }
+    if (currentFocused?.environment && !hostMap.has(currentFocused.environment.id)) {
+      hostMap.set(currentFocused.environment.id, {
+        id: currentFocused.environment.id,
+        name: currentFocused.environment.name,
+        isRemote: true
+      })
+    }
+    let env: RemoteEnvironment | null = null
+    if (requestedId !== 'local') {
+      if (currentFocused?.environment?.id === requestedId) {
+        env = currentFocused.environment
+      } else {
+        const hit = paired.find((h) => h.id === requestedId)
+        if (hit) {
+          env = { id: hit.id, name: hit.name, ...(hit.host ? { host: hit.host } : {}) }
+        } else {
+          const allEnvs = await listEnvironments().catch(() => [] as RemoteEnvironment[])
+          env = allEnvs.find((e) => e.id === requestedId) ?? null
+        }
+      }
+    }
+    const selectedHostId = env ? env.id : 'local'
+    return { selectedHostId, env, hosts: [...hostMap.values()] }
+  }
+
+  orca.panels.handle('storage.scan', async (input) => {
+    const { selectedHostId, env, hosts } = await resolveStorageHost(input?.envId, Boolean(input?.refresh))
+    try {
+      if (!env) {
+        const report = await scanXcodeStorage()
+        return toJson({ ok: true, selectedHostId, hosts, report })
+      }
+      const backend = await remoteManager.resolve(env)
+      if (!backend.scanXcodeStorage) {
+        return toJson({
+          ok: false,
+          selectedHostId,
+          hosts,
+          upgradeRequired: true,
+          error: `Remote host ${env.name} requires Bridge mode (HTTP Bridge Server) for Xcode storage management.`
+        })
+      }
+      const report = await backend.scanXcodeStorage()
+      return toJson({ ok: true, selectedHostId, hosts, report })
+    } catch (e) {
+      const msg = (e as Error).message || 'Could not scan Xcode storage'
+      const upgradeRequired = /Unknown bridge method:\s*storage\.scan/i.test(msg)
+      return toJson({
+        ok: false,
+        selectedHostId,
+        hosts,
+        ...(upgradeRequired ? { upgradeRequired: true } : {}),
+        error: upgradeRequired
+          ? `Update Angel MobileBridge on ${env?.name ?? 'the remote Mac'} to inspect its Xcode storage.`
+          : msg
+      })
+    }
+  })
+
+  orca.panels.handle('storage.clean', async (input) => {
+    const parsed = parseStorageCleanRequest(input?.request)
+    if (!parsed) {
+      return toJson({ ok: false, freedBytes: 0, removedCount: 0, error: 'Invalid cleanup request' })
+    }
+    const { selectedHostId, env } = await resolveStorageHost(input?.envId, false)
+    if (
+      parsed.action === 'deleteItem' &&
+      (parsed.categoryId === 'simulators' || parsed.categoryId === 'androidEmulators')
+    ) {
+      const targetId =
+        parsed.categoryId === 'androidEmulators' ? parsed.itemId.replace(/\.avd$/i, '') : parsed.itemId
+      const activePreviewHostId = lastPreview?.workspace.environment?.id ?? 'local'
+      if (
+        activePreviewHostId === selectedHostId &&
+        (previewPump.state().udid === targetId || lastPreview?.dest.udid === targetId)
+      ) {
+        lastPreview = null
+        orca.panels.post('preview.changed', toJson(previewPump.setTarget(null)))
+      }
+      if (!env) {
+        localPreviewHandle?.evictPreviewUdid(targetId)
+        bridgeHandle?.evictPreviewUdid(targetId)
+      }
+    }
+    try {
+      if (!env) {
+        return toJson(await cleanXcodeStorage(parsed))
+      }
+      const backend = await remoteManager.resolve(env)
+      if (!backend.cleanXcodeStorage) {
+        return toJson({
+          ok: false,
+          freedBytes: 0,
+          removedCount: 0,
+          upgradeRequired: true,
+          error: `Remote host ${env.name} requires Bridge mode for Xcode storage cleanup.`
+        })
+      }
+      return toJson(await backend.cleanXcodeStorage(parsed))
+    } catch (e) {
+      const msg = (e as Error).message || 'Could not clean Xcode storage'
+      const upgradeRequired = /Unknown bridge method:\s*storage\.clean/i.test(msg)
+      return toJson({
+        ok: false,
+        freedBytes: 0,
+        removedCount: 0,
+        ...(upgradeRequired ? { upgradeRequired: true } : {}),
+        error: upgradeRequired
+          ? `Update Angel MobileBridge on ${env?.name ?? 'the remote Mac'} to clean its Xcode storage.`
+          : msg
+      })
+    }
   })
 
   // ── The `mobilebridge` command ─────────────────────────────────────────────────────────────────
